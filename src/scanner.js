@@ -91,7 +91,12 @@ function scanVscdb(store) {
       const fp = path.join(root, e.name);
       const d = dirStat(fp);
       let ws = '';
-      try { ws = (JSON.parse(fs.readFileSync(path.join(fp, 'workspace.json'), 'utf8')).folder || '').replace(/^file:\//, ''); } catch (err) {}
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(fp, 'workspace.json'), 'utf8'));
+        let f = j.folder || j.workspace || '';
+        if (f.startsWith('file://')) { try { f = decodeURIComponent(f); } catch (e) {} f = f.replace(/^file:\/\/\/?/, ''); }
+        ws = f;
+      } catch (err) {}
       sessions.push({
         id: e.name, lastMs: d.maxM, bytes: d.bytes, files: d.files,
         label: (ws || e.name).replace(root + '/', 'ws:').slice(-80),
