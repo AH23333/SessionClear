@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SessionClear · 会话档案库</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🔥</text></svg>">
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header id="top">
+  <div class="brand">
+    <div class="flame-mark">
+      <svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2c1 4-4 6-4 11a4.5 4.5 0 0 0 3 4.4A4.7 4.7 0 0 1 10 14c1-2 4-3 4-6 2 1.6 4 4 4 7.5A7 7 0 0 1 12 23a8.5 8.5 0 0 1-8.5-8.5C3.5 8 9 6.5 12 2z" fill="currentcolor"/></svg>
+    </div>
+    <div>
+      <h1 class="brand-name">SessionClear</h1>
+      <div class="brand-sub">AI AGENT 会话档案库 · 焚毁台</div>
+    </div>
+  </div>
+  <div class="top-stats">
+    <div class="stat"><span class="stat-num" id="st-apps">–</span><span class="stat-cap">检出软件</span></div>
+    <div class="stat"><span class="stat-num" id="st-sessions">–</span><span class="stat-cap">会话总数</span></div>
+    <div class="stat hl"><span class="stat-num" id="st-size">–</span><span class="stat-cap">档案占用</span></div>
+  </div>
+  <div class="top-act">
+    <div class="home-chip" id="home-chip" title="当前解析的用户目录">~</div>
+    <button class="btn ghost" id="btn-scan">
+      <span class="broom">⟳</span> 重新扫描
+    </button>
+  </div>
+</header>
+
+<main id="stage">
+  <!-- 左栏：应用档案柜 -->
+  <aside id="cabinet">
+    <div class="rail-title">档 案 索 引 <span class="rail-count" id="rail-count"></span></div>
+    <div class="spine-holes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <div id="app-list"><div class="empty-note" id="boot-note">正在开启金库……首次扫描含全盘签名检索，约需半分钟。</div></div>
+  </aside>
+
+  <!-- 右栏：会话明细 -->
+  <section id="ledger">
+    <div id="ledger-empty">
+      <div class="seal-big">空</div>
+      <p>在左侧抽取一份档案卷宗</p>
+      <p class="sub">自动检测支持三类会话形态：jsonl 文件会话 · opencode 事件溯源库 · VSCode 式工作区缓存</p>
+    </div>
+    <div id="ledger-body" class="hide">
+      <div class="ledger-head">
+        <div>
+          <h2 id="ld-name">—</h2>
+          <div id="ld-badges" class="badges"></div>
+        </div>
+        <div class="ld-nums">
+          <div class="ld-num"><b id="ld-sess">0</b><span>会话</span></div>
+          <div class="ld-num"><b id="ld-size">0</b><span>载荷</span></div>
+          <div class="ld-num"><b id="ld-range">–</b><span>跨度</span></div>
+        </div>
+      </div>
+      <div class="store-chips" id="store-chips"></div>
+      <div class="toolbar">
+        <input id="search" class="search" type="text" placeholder="检索会话标题 / 路径 …">
+        <div class="quick">
+          <span>快选</span>
+          <button class="qbtn" data-days="30">&gt;30天</button>
+          <button class="qbtn" data-days="60">&gt;60天</button>
+          <button class="qbtn" data-days="90">&gt;90天</button>
+          <button class="qbtn" id="q-all">全选</button>
+          <button class="qbtn" id="q-none">清空</button>
+        </div>
+      </div>
+      <div class="rows-wrap">
+        <table class="ledger-table">
+          <thead><tr>
+            <th class="col-punch"></th><th>会 话</th><th class="col-when">最近使用</th><th class="col-size">体 积</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="rows-loading" class="rows-loading hide">正在开卷清点…</div>
+        <div id="rows-empty" class="rows-loading hide">此存储内暂无会话记录</div>
+      </div>
+      <div class="actionbar hide" id="actionbar">
+        <div class="pickinfo">已选定 <b id="pk-n">0</b> 份卷宗 · 预计释放 <b id="pk-b">0 MB</b></div>
+        <button class="btn burn" id="btn-burn">🔥 开具焚毁单</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 任务坞 -->
+<div id="dock" class="hide">
+  <div class="dock-head">执 行 记 录 <button id="dock-fold" class="dock-x">—</button></div>
+  <div id="dock-list"></div>
+</div>
+
+<!-- 焚毁单 modal -->
+<div id="modal" class="hide">
+  <div class="modal-veil" id="modal-veil"></div>
+  <div class="slip">
+    <div class="slip-perf" aria-hidden="true"></div>
+    <div class="slip-head">
+      <div class="slip-no">No. <span id="slip-no">------</span></div>
+      <h3>焚 毁 单</h3>
+      <div class="slip-en">BURN SLIP · IRREVERSIBLE</div>
+    </div>
+    <div class="slip-body">
+      <div class="slip-meta"><span>软件</span><b id="slip-app">–</b></div>
+      <div class="slip-meta"><span>存储</span><b id="slip-store">–</b></div>
+      <div class="slip-meta"><span>份数 / 体积</span><b id="slip-sum">–</b></div>
+      <ul class="slip-list" id="slip-list"></ul>
+      <div class="slip-more" id="slip-more"></div>
+      <label class="slip-opt"><input type="checkbox" id="slip-backup" checked> 移入备份区后再删（backups/ 目录，可反悔）</label>
+      <label class="slip-opt danger hide" id="opt-force-wrap"><input type="checkbox" id="slip-force"> 我知道后果：对 <b>锁定存储</b> 强制执行（--force）</label>
+      <div class="slip-warn">
+        <b>⚠ 警告</b>：会话数据删除后不可恢复（除勾选备份）。云端同步型软件（豆包/Trae 等）本地清除不代表云端记录消失；正在运行的应用会被拒绝写入。
+      </div>
+      <div class="slip-confirm">
+        请输入大写 <kbd>DELETE</kbd> 以最后确认：
+        <input type="text" id="slip-type" placeholder="DELETE" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="slip-foot">
+      <button class="btn" id="slip-cancel">退 回</button>
+      <button class="btn burn" id="slip-fire" disabled>🔥 执 行 焚 毁</button>
+    </div>
+    <div class="slip-run hide" id="slip-run">
+      <div class="run-label" id="run-label">执行中……</div>
+      <div class="run-bar"><div id="run-fill"></div></div>
+      <div class="run-log" id="run-log"></div>
+      <div class="run-report hide" id="run-report"></div>
+      <button class="btn close-run" id="run-close" style="display:none">完 成 · 关 闭</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,295 @@
+'use strict';
+/* SessionClear 前端：档案柜 × 焚毁单 */
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---- helpers ----
+const human = b => { if (b == null) return '–'; if (b > 1073741824) return (b / 1073741824).toFixed(2) + ' GB'; if (b > 1048576) return (b / 1048576).toFixed(1) + ' MB'; if (b > 1024) return (b / 1024).toFixed(0) + ' KB'; return b + ' B'; };
+const dstr = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const agoCls = ms => { const age = Date.now() - ms; return age < 86400000 * 7 ? 'age-c' : age < 86400000 * 30 ? 'age-h' : 'age-m'; };
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  return { code: r.status, body: await r.json().catch(() => ({})) };
+}
+function pollJob(id, onProg) {
+  return new Promise((resolve, reject) => {
+    (async function tick() {
+      const { body } = await api('/api/jobs/' + id);
+      if (!body || body.error) return reject(new Error(body && body.error || 'job lost'));
+      if (onProg) onProg(body);
+      if (body.state === 'done') return resolve(body);
+      if (body.state === 'error') return reject(new Error(body.error || '任务失败'));
+      setTimeout(tick, 700);
+    })();
+  });
+}
+async function waitForOverview(rounds = 60) {
+  for (let i = 0; i < rounds; i++) {
+    const { body } = await api('/api/overview');
+    if (body && body.apps) return body;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  return null;
+}
+
+// ---- state ----
+const S = { apps: [], maxBytes: 1, app: null, store: 0, sessions: [], picked: new Set(), filter: '', jobs: [] };
+
+// ---- rail ----
+function renderRail() {
+  const box = $('#app-list'); box.innerHTML = '';
+  $('#rail-count').textContent = '(' + S.apps.length + ')';
+  S.maxBytes = Math.max(1, ...S.apps.map(a => Math.max(a.totalBytes, ...a.stores.map(s => s.dbBytes || 0))));
+  for (const a of S.apps) {
+    const card = document.createElement('div');
+    card.className = 'app-card' + (a.locked ? ' locked' : '');
+    const sum = Math.max(a.totalBytes, a.stores.reduce((x, s) => x + (s.dbBytes || s.bytes), 0));
+    const nSess = a.stores.reduce((x, s) => x + s.sessions, 0);
+    const last = Math.max(...a.stores.map(s => s.lastMs || 0), 0);
+    const isRemnant = a.source === 'registered' && (!a.exe || !a.exe.length || a.exe.length === 0);
+    card.innerHTML =
+      '<div class="ac-top"><span class="ac-name">' + esc(a.name.replace('（自动发现）', '')) + '</span>' +
+      '<div class="ac-tags">' +
+      (a.source === 'auto' ? '<span class="tag auto">AUTO</span>' : '') +
+      (isRemnant ? '<span class="tag remnant">卸载残留</span>' : '') +
+      (a.running ? '<span class="stamp">在用</span>' : (a.storeLock && a.storeLock.selfProtect ? '<span class="stamp gold">自护</span>' : '')) +
+      '</div></div>' +
+      '<div class="ac-bar"><div class="ac-fill" style="width:' + Math.min(100, Math.round(sum / S.maxBytes * 100)) + '%"></div></div>' +
+      '<div class="ac-meta"><span class="b">' + human(sum) + '</span><span>' + nSess + ' 会话 · ' + (last ? dstr(last) : '–') + '</span></div>';
+    card.onclick = () => openApp(a);
+    a._card = card;
+    box.appendChild(card);
+  }
+  const st = { apps: S.apps.length, sessions: S.apps.reduce((x, a) => x + a.stores.reduce((y, s) => y + s.sessions, 0), 0), size: S.apps.reduce((x, a) => x + Math.max(a.totalBytes, a.stores.reduce((y, s) => y + (s.dbBytes || s.bytes), 0)), 0) };
+  $('#st-apps').textContent = st.apps; $('#st-sessions').textContent = st.sessions; $('#st-size').textContent = human(st.size);
+}
+
+// ---- overview refresh ----
+async function doScan(force) {
+  const btn = $('#btn-scan'); btn.classList.add('on');
+  try {
+    if (force) {
+      const { body, code } = await api('/api/scan', { method: 'POST' });
+      if (code === 409) { noteScan('已有任务在执行，等待完成…'); await new Promise(r => setTimeout(r, 3000)); }
+      else if (body.jobId) { dockAdd('scan', '全景扫描'); await pollJob(body.jobId, j => dockProg('scan', j.progress)); }
+      const ov = await api('/api/overview?fresh=1');
+      if (ov.body && ov.body.apps) { S.apps = ov.body.apps; $('#home-chip').textContent = ov.body.home || ''; renderRail(); noteScan(null); }
+    } else {
+      const first = await waitForOverview();
+      if (first) { S.apps = first.apps; $('#home-chip').textContent = first.home || ''; renderRail(); noteScan(null); }
+    }
+  } catch (e) { noteScan('扫描失败：' + e.message + '（稍后点右上重试）'); }
+  btn.classList.remove('on');
+  if (!S.apps.length) noteScan('未发现带会话数据的 agent 软件。点「重新扫描」或稍后再试。');
+}
+function noteScan(msg) {
+  const box = $('#app-list');
+  let note = $('#scan-note');
+  if (msg) { if (!note) { note = document.createElement('div'); note.id = 'scan-note'; note.className = 'empty-note'; note.style.color = '#c9a24b'; box.appendChild(note); } note.textContent = msg; }
+  else if (note) note.remove();
+  const bn = $('#boot-note'); if (bn) bn.remove();
+}
+
+// ---- open app ----
+function openApp(a) {
+  S.app = a; S.picked.clear();
+  document.querySelectorAll('.app-card').forEach(c => c.classList.remove('sel'));
+  if (a._card) a._card.classList.add('sel');
+  $('#ledger-empty').classList.add('hide');
+  $('#ledger-body').classList.remove('hide');
+  $('#ld-name').textContent = a.name.replace('（自动发现）', '') + (a.source === 'auto' ? ' · 自动发现' : '');
+  const bg = $('#ld-badges'); bg.innerHTML = '';
+  const mk = (t, cls) => { const e = document.createElement('span'); e.className = cls || 'tag'; e.textContent = t; bg.appendChild(e); };
+  a.stores.forEach(s => mk(s.kind + ' ×' + s.sessions, 'tag'));
+  if (a.running) mk('进程运行中 · 删除禁用', 'stamp');
+  if (a.selfProtect) mk('工具自护中', 'stamp gold');
+  $('#ld-sess').textContent = a.stores.reduce((x, s) => x + s.sessions, 0);
+  $('#ld-size').textContent = human(a.totalBytes);
+  const first = a.stores.reduce((m, s) => Math.min(m || 1e18, s.firstMs || 1e18), null);
+  const last = a.stores.reduce((m, s) => Math.max(m || 0, s.lastMs || 0), 0);
+  $('#ld-range').textContent = (first && last && first !== 1e18) ? dstr(first).slice(2) + '→' + dstr(last).slice(2) : '–';
+  const chips = $('#store-chips'); chips.innerHTML = '';
+  a.stores.forEach((s, i) => {
+    const c = document.createElement('button');
+    c.className = 'chip' + (i === S.store ? ' on' : '');
+    c.textContent = s.kind + ' · ' + s.sessions + ' 条 · ' + human(Math.max(s.bytes, s.dbBytes || 0));
+    c.title = s.path;
+    c.onclick = () => { S.store = i; loadSessions(); chips.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); c.classList.add('on'); };
+    chips.appendChild(c);
+  });
+  loadSessions();
+}
+
+async function loadSessions() {
+  S.sessions = []; S.picked.clear();
+  $('#rows').innerHTML = ''; $('#rows-loading').classList.remove('hide'); $('#rows-empty').classList.add('hide');
+  updBar();
+  try {
+    const { body, code } = await api('/api/sessions?app=' + encodeURIComponent(S.app.id) + '&store=' + S.store);
+    if (!body.jobId) { $('#rows-loading').classList.add('hide'); $('#rows-empty').classList.remove('hide'); S.err = '会话列表读取失败（' + JSON.stringify(body) + '）'; noteScan(S.err); return; }
+    const done = await pollJob(body.jobId, j => { if (j.progress) $('#rows-loading').textContent = '开卷清点 ' + (j.progress.done || 0) + '/' + (j.progress.total || '?'); });
+    S.sessions = done.result.items;
+    S.lockNow = done.result.running || (S.app.stores[S.store].selfProtect && !window.forceMode);
+    $('#rows-loading').classList.add('hide');
+    if (!S.sessions.length) $('#rows-empty').classList.remove('hide');
+    renderRows();
+  } catch (e) {
+    $('#rows-loading').textContent = '读取失败：' + e.message; noteScan('读取失败：' + e.message);
+  }
+}
+
+function renderRows() {
+  const tb = $('#rows'); tb.innerHTML = '';
+  const f = S.filter.toLowerCase();
+  const list = S.sessions.filter(s => !f || (s.label + ' ' + (s.extra || '') + ' ' + s.id).toLowerCase().includes(f));
+  for (const s of list) {
+    const tr = document.createElement('tr');
+    if (S.picked.has(s.id)) tr.className = 'picked';
+    const box = '<input type="checkbox" class="punch"' + (S.lockNow ? ' disabled title="所在应用进程或存储被锁定"' : '') + (S.picked.has(s.id) ? ' checked' : '') + '>';
+    tr.innerHTML = '<td class="col-punch">' + box + '</td>' +
+      '<td><div class="cell-title"><div><div class="sess-name" title="' + esc(s.label) + '">' + esc(s.label) + '</div>' +
+      (s.extra ? '<div class="sess-sub">' + esc(String(s.extra).replace(/^file:/, '')) + '</div>' : '') + '</div></div></td>' +
+      '<td class="col-when ' + agoCls(s.lastMs) + '">' + dstr(s.lastMs) + '</td>' +
+      '<td class="col-size">' + (s.bytes ? human(s.bytes) : '·') + '</td>';
+    tr.querySelector('.punch').addEventListener('change', ev => {
+      if (ev.target.checked) S.picked.add(s.id); else S.picked.delete(s.id);
+      tr.classList.toggle('picked', ev.target.checked); updBar();
+    });
+    tb.appendChild(tr);
+  }
+}
+
+function updBar() {
+  const ab = $('#actionbar');
+  const picked = S.sessions.filter(s => S.picked.has(s.id));
+  const bytes = picked.reduce((x, s) => x + s.bytes, 0);
+  if (S.picked.size) {
+    ab.classList.remove('hide');
+    $('#pk-n').textContent = S.picked.size;
+    $('#pk-b').textContent = bytes ? human(bytes) : '待计量';
+  } else ab.classList.add('hide');
+}
+
+// ---- dock ----
+function dockAdd(kind, label) {
+  const d = $('#dock'); d.classList.remove('hide');
+  let row = $('#dj-' + kind);
+  if (!row) { row = document.createElement('div'); row.className = 'dj'; row.id = 'dj-' + kind; $('#dock-list').prepend(row); }
+  row.innerHTML = '<span class="dot"></span><span class="txt"><b>' + label + '</b> …</span>';
+  return kind;
+}
+function dockProg(kind, prog) {
+  const row = $('#dj-' + kind); if (!row || !prog) return;
+  row.querySelector('.txt').innerHTML = '<b>' + kind + '</b> · ' + (prog.phase || '') + ' ' + (prog.done || '') + (prog.total ? '/' + prog.total : '');
+}
+function dockDone(kind, txt) {
+  const row = $('#dj-' + kind); if (!row) return;
+  row.classList.add('done');
+  row.querySelector('.txt').innerHTML = '<b>' + kinds(kind) + '</b> ✓ ' + esc(txt || '完成');
+}
+function dockFail(kind, msg) { const row = $('#dj-' + kind); if (!row) return; row.classList.add('error'); row.querySelector('.txt').innerHTML = '<b>' + kind + '</b> ✗ ' + esc(msg); }
+function kinds(k) { return k === 'scan' ? '扫描' : k; }
+
+// ---- burn slip ----
+function openSlip() {
+  const picked = S.sessions.filter(s => S.picked.has(s.id));
+  if (!picked.length) return;
+  const bytes = picked.reduce((x, s) => x + s.bytes, 0);
+  const st = S.app.stores[S.store];
+  $('#slip-no').textContent = String(Math.floor(Math.random() * 900000) + 100000);
+  $('#slip-app').textContent = S.app.name;
+  $('#slip-store').textContent = st.kind + ' — ' + (st.path || st.rawPath);
+  $('#slip-sum').textContent = picked.length + ' 份 · ' + (bytes ? human(bytes) : '体积待计量') + (st.kind === 'opencode-db' ? '（库文件 VACUUM 后收缩）' : '');
+  const ul = $('#slip-list'); ul.innerHTML = '';
+  picked.slice(0, 10).forEach(s => {
+    const li = document.createElement('li');
+    li.textContent = (dstr(s.lastMs) + '  ' + s.label);
+    ul.appendChild(li);
+  });
+  $('#slip-more').textContent = picked.length > 10 ? '… 以及另外 ' + (picked.length - 10) + ' 份' : '';
+  $('#slip-type').value = '';
+  $('#slip-fire').disabled = true;
+  $('#opt-force-wrap').classList.toggle('hide', true);
+  $('#slip-run').classList.add('hide');
+  $('#slip-body-wrap') && $('#slip-body-wrap').classList.remove('hide');
+  document.querySelectorAll('.slip-body,.slip-foot').forEach(e => e.classList.remove('hide'));
+  $('#modal').classList.remove('hide');
+  setTimeout(() => $('#slip-type').focus(), 50);
+}
+function openForceUI(on) { $('#opt-force-wrap').classList.toggle('hide', !on); }
+
+$('#slip-type').addEventListener('input', e => { $('#slip-fire').disabled = e.target.value !== 'DELETE'; });
+$('#run-close').addEventListener('click', () => $('#modal').classList.add('hide'));
+$('#slip-cancel').addEventListener('click', () => $('#modal').classList.add('hide'));
+$('#modal-veil').addEventListener('click', () => $('#modal').classList.add('hide'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').classList.add('hide'); });
+
+$('#slip-fire').addEventListener('click', async () => {
+  const ids = [...S.picked];
+  const body = { app: S.app.id, store: S.store, ids: ids, backup: $('#slip-backup').checked, force: $('#slip-force').checked, confirm: 'DELETE' };
+  document.querySelectorAll('.slip-body,.slip-foot').forEach(e => e.classList.add('hide'));
+  $('#slip-run').classList.remove('hide');
+  $('#run-label').textContent = '焚烧中 · ' + ids.length + ' 份';
+  $('#run-fill').style.width = '8%';
+  $('#run-log').textContent = '';
+  if (body.force) openForceUI(true);
+  dockAdd('delete', '焚毁');
+  try {
+    const { body: rs, code } = await api('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (code !== 200) throw new Error(rs.error || ('HTTP ' + code));
+    const done = await pollJob(rs.jobId, j => {
+      dockProg('delete', j.progress);
+      const p = j.progress || {};
+      let w = 8, label = '焚烧中';
+      if (p.phase === 'backup') { w = 25; label = '先入备份区…'; }
+      if (p.phase === 'rows') { label = '清删数据行'; w = 25 + 60 * ((p.done || 0) / (p.total || 1)); }
+      if (p.phase === 'files') { label = '删除文件'; w = 25 + 60 * ((p.done || 0) / (p.total || 1)); }
+      if (p.phase === 'vacuum') { label = '压缩整库（可能需要几分钟）…'; w = 88; }
+      $('#run-fill').style.width = Math.min(w, 92) + '%';
+      $('#run-label').textContent = label;
+      if (p.phase) $('#run-log').textContent += '\n· ' + p.phase + ' ' + (p.done || '');
+    });
+    $('#run-fill').style.width = '100%';
+    dockDone('delete', ids.length + ' 份');
+    const r = done.result || {};
+    const rep = $('#run-report'); rep.classList.remove('hide');
+    rep.innerHTML = '<span class="ok">已焚毁</span>' +
+      ids.length + ' 份会话 · ' + (r.freed ? '回收 ' + human(r.freed) : '空间待 VACUUM 生效') +
+      (r.backup ? '<br>备份留存：' + esc(r.backup) : '') +
+      (!$('#slip-backup').checked ? '' : '') +
+      (r.vacuumed ? '<br>整库 VACUUM 完成：' + human(r.before) + ' → ' + human(r.after) : '') +
+      (r.vacuumSkip ? '<br><b style="color:#b3412f">' + esc(r.vacuumSkip) + '</b>' : '') +
+      (r.rows ? '<br><span class="sub" style="color:#6b5f42;font-size:11px">行数据：' + esc(JSON.stringify(r.rows)) + '</span>' : '');
+    $('#run-label').textContent = '执行完毕';
+    btn2vis();
+    // 刷新当前视图数据
+    S.app._deletedIds = ids;
+    loadSessions().then(() => doScan(false));
+  } catch (e) {
+    $('#run-label').textContent = '执行失败';
+    $('#run-log').textContent += '\nERR ' + e.message;
+    dockFail('delete', e.message);
+    btn2vis();
+  }
+});
+function btn2vis() { const b = $('#run-close'); b.style.display = 'block'; }
+
+// ---- quick selects ----
+$('.quick').addEventListener('click', e => {
+  const b = e.target; if (!b.classList || !b.classList.contains('qbtn')) return;
+  const days = Number(b.dataset.days || 0);
+  if (b.id === 'q-all') { S.sessions.forEach(s => S.picked.add(s.id)); }
+  else if (b.id === 'q-none') S.picked.clear();
+  if (days) {
+    const cut = Date.now() - days * 86400000;
+    S.sessions.forEach(s => { if (s.lastMs < cut) S.picked.add(s.id); });
+  }
+  renderRows(); updBar();
+});
+$('#search').addEventListener('input', e => { S.filter = e.target.value.trim(); renderRows(); });
+$('#btn-scan').addEventListener('click', () => doScan(true));
+$('#btn-burn').addEventListener('click', openSlip);
+$('#dock-fold').addEventListener('click', () => $('#dock-list').classList.toggle('hide'));
+
+// ---- boot ----
+doScan(false);
