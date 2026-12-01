@@ -249,8 +249,7 @@ ok('workspaceStorage 枚举 + 三种标题源', () => {
   const h5 = info3x.sessions.find(s => s.id === 'hash5');
   assert.ok(h5.label.includes('interactive会话标题验证'), 'hash5 interactive.sessions: ' + h5.label);
   const h1 = info3x.sessions.find(s => s.id === 'hash1');
-  assert.ok(h1.extra.includes('demo'), 'hash1 extra 工作区路径: ' + h1.extra);
-  assert.strictEqual(h1.label, 'hash1');
+  assert.ok(h1.label.includes('demo'), '无标题时回落工作区路径: ' + h1.label);
 });
 ok('通配路径解析（单层 * 段）', () => {
   fs.mkdirSync(path.join(F1, 'wild', 'one'), { recursive: true });

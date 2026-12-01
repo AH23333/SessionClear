@@ -54,7 +54,7 @@
       "stores": [
         { "kind": "vscdb", "path": "{HOME}/AppData/Roaming/Trae CN/User/workspaceStorage", "label": "工作区缓存（聊天正文云端同步）" },
         { "kind": "file-sessions-dir", "path": "{HOME}/AppData/Roaming/Trae CN/User/History", "label": "编辑器文件历史", "aux": true },
-        { "kind": "file-sessions", "path": "{HOME}/.trae-cn/memory/projects", "sidecar": false, "label": "会话记忆摘要" }
+        { "kind": "file-sessions", "path": "{HOME}/.trae-cn/memory/projects", "sidecar": false, "label": "会话记忆摘要", "aux": true }
       ]
     },
     {
@@ -161,7 +161,7 @@
       "name": "DeepSeek Harness (dsh)",
       "exe": ["dsh.exe"],
       "stores": [
-        { "kind": "file-sessions-dir", "path": "{HOME}/.dsh/sessions", "unit": "file", "glob": "\\.(zstd|jsonl)$", "label": "zstd 压缩会话" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/.dsh/sessions/*", "label": "zstd 压缩会话" },
         { "kind": "file-sessions-dir", "path": "{HOME}/.dsh/attachments", "label": "附件缓存", "aux": true }
       ]
     },
@@ -253,7 +253,7 @@
       "name": "MarsCode (京东)",
       "exe": ["MarsCode.exe"],
       "stores": [
-        { "kind": "file-sessions-dir", "path": "{HOME}/.marscode/chat", "label": "聊天数据" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/.marscode/chat/*", "unit": "file", "glob": "\\.json$", "label": "聊天历史档案" },
         { "kind": "file-sessions-dir", "path": "{HOME}/.marscode/logs", "label": "日志", "aux": true }
       ]
     },

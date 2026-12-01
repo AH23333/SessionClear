@@ -216,7 +216,7 @@ function scanVscdb(store) {
       const relLabel = (() => { try { const r = path.relative(root, fp).replace(/\\/g, '/'); return r || e.name; } catch (err) { return e.name; } })();
       sessions.push({
         id: e.name, lastMs: d.maxM, bytes: d.bytes, files: d.files,
-        label: hints || relLabel,
+        label: hints || ws || relLabel,
         targets: [fp],
         extra: ws || '',
       });
