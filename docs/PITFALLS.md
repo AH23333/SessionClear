@@ -4,7 +4,7 @@
 
 ## A. 运行环境类
 
-- **A1 `node -e` 内嵌脚本转义地狱**：PowerShell 里 node -e 含 `$`/引号/正则会被外壳吃掉，一次失败即改落盘 .js 脚本，绝不二次调引号重试。本项目所有探测逻辑均已脚本化。
+- **A1 `node -e` 内嵌脚本转义地狱**：PowerShell 里 node -e 含 `$`/引号/正则会被外壳吃掉，一次失败即改落盘 .js 脚本，绝不二次调引号重试。本项目所有探测逻辑均已脚本化。（标题侦察轮又双踩，当场改落盘 `_titles_probe.js`）
 - **A2 PowerShell `>` 重定向输出 UTF-16LE**：`node script.js > out.txt` 的产物用 utf8 读是「Cannot read binary」。**处置**：统一 `| Out-File -Encoding utf8` 或脚本内 `fs.writeFileSync(...,'utf8')`。
 - **A3 `Format-Table` 偶发吞输出**（重定向/长管道场景）：表格数据行整个消失。**处置**：程序化消费的场景一律 `Write-Output` 拼行或脚本产 JSON，不依赖渲染。
 - **A4 Loomy 工具沙盒的 USERPROFILE 被重定向**（`C:\Users\Public\Loomy\...`）：工具内如果用 `os.homedir()`，从沙盒启动会把注册表/发现器全指错家。**处置**：`src/util.js` 增加 `SESSIONCLEAR_HOME` 环境变量 + `--home` 参数双重覆盖；**README 必须写**。用户自己终端跑不受影响。
@@ -12,7 +12,8 @@
 - **A6 读活动中的 SQLite**：DevEco/Loomy 的库正被写入时 `readOnly` 打开没问题，**写模式会被 busy**——`PRAGMA busy_timeout=15000` + 进程预判闸，仍失败即报告不重试硬抢。
 - **A7 VACUUM 需要约 1 倍库大小的磁盘空闲**：deveco.db 26GB，C 盘只剩 14GB——直接跑会写爆盘。**处置**：`diskFreeMB() ≥ size*1.08+300MB` 闸，不满足「只删不压」并在 UI 明确提示原因（已生效，压实暂缓）。
 - **A8 事件溯源库的体积陷阱**：`session/message/part` 全删干净文件也不缩，因为 `event` 表才是大头（devco：会话载荷仅 1 GB，库 26 GB，event 240 万行）。**删旧会话必须级联 event**（`aggregate_id` 直挂 session id，实测确认；opencode 系 event 还可能挂 message/part id，三路 IN 子查询都走）。
-- **A9 tasklist 缓存**：进程态探测走 `tasklist /FO CSV` 一次全量缓存（旧版永久缓存导致运行态误判，加 4s TTL）。
+- **A9 tasklist 缓存**：进程态探测走 `tasklist /FO CSV` 缓存，**必须带 TTL**（旧版永久缓存导致运行态误判，现 4s）。
+- **A10 级联删除顺序即正确性**：event 的三路删除里两路依赖 `message/part` 行**还在场**（子查询取 id）——先删正文再删 event 会留孤儿事件行。事务内顺序：event → event_sequence → part/message → session。
 
 ## B. 存储语义类（盘上逆向所得）
 
@@ -24,10 +25,32 @@
 - **B6 Loomy 会话库不在 AppData**：Roaming\Loomy 只是窗口缓存，**正身在 `C:/Users/Public/Loomy/*/share/opencode/opencode.db`**（多实例 `*` 通配）。且清理工具自身跑在 Loomy 里——**删自己的库=自杀**，`selfProtect` 硬闸。
 - **B7 ZCode 主数据在 dot 目录不在 AppData**：`.zcode/cli/db/db.sqlite`；AppData\Roaming\ZCode\session 是 Electron 缓存。
 - **B8 豆包是 Chromium 壳**：`AppData\Local\Doubao\User Data\Default` 结构完全 Chromium，会话真身在云端；本地只有 `Sessions/`（0.5MB）和沙盒缓存。**产品定位：展示但不提供会话删除按钮**，只清缓存目录。
+- **B9 发现器签名判定的两处权衡**（2026-12-01 真机验证）：
+  - 目录级 prefix skip 太粗：`.local` 因注册了 deveco.db 被整目录跳过 → 同根下**另一个真应用** opencode 被误杀。改**存储级路径过滤**（去重必须用 `{HOME}` 展开后的绝对路径，模板原文比较永远不相等）。
+  - jsonl 签名不能见 jsonl 就当会话：`.pnpm-cache` 460 个元数据 jsonl 被误报成会话库。改为**目录名必须像会话容器**（projects/sessions/chats/history…）；`.jiuwenswarm/.agent_history` 存的是 `.json` 快照（非 jsonl 会话语义）被排除属正确权衡。
+- **B10 会话标题来源各家不同**（2026-12-01 标题功能轮实测）：
+  - WorkBuddy：标题在 `workbuddy.db sessions(title/custom_title)`，**不在 jsonl 文件名里**——custom_title 优先；
+  - Qoder/Claude 系：jsonl **首行** `{"type":"summary","summary":...}`，无则取首条 user 文本（须跳过 `<system-reminder>` 开头行）；
+  - opencode 家族（DevEco/OpenCode）：`session.title` 列**可能是泛用 agent 名**（如 201 条全叫 `vv-desktop`）——"同 title 占比>60% 判泛型"+ 首条 user text part 兜底（子查询 `message.data like '%"role":"user"%' and part.data like '%"type":"text"%'`）；
+  - VSCode 系（Trae/Kiro/codearts）：`state.vscdb → ItemTable['chat.ChatSessionStore.index']` 的 sessions[].title；Trae 的 `ModularData/ai-agent/database.db` **不是明文 sqlite**（"file is not a database"，加密）此路不通；
+  - 列自适应：查询 `directory` 等可选列前必须 pragma 检查，否则 fixture 库直接 SQL 抛错 → sessions 空 → 删除级联"nothing to drop"假成功。
+- **B11 vscdb 工作区目录的 workspace.json folder 是 URI 编码**（`file:///d%3A/Visual%20Studio...`），直接显示是乱码路径，必须 decodeURIComponent。
 
 ## C. 工程实践类
 
 - **C1 写活动大库前必备份**：node:sqlite 写 + VACUUM 失败会留 `.bak` 之外无退路——UI 侧备份选项默认勾选，CLI 侧 README 声明推荐 `--backup`。
-- **C2 UI 确认用「抄写 DELETE」**：比倒计时按钮更能防误操——已在焚毁单原型采用。
+- **C2 UI 确认用「抄写 DELETE」**：比倒计时按钮更能防误操——已在焚毁单采用。
 - **C3 长任务别在 HTTP 请求里做**：扫描要半分钟（2.4 万个文件枚举+3 个 sqlite 聚合），必须后台 worker + 前端轮询 job，否则网关/用户双超时。
-- **C4 发现器要限幅**：无 cap 的递归 jsonl 扫描会啃穿 `AppData\Local\Microsoft` 这类巨型树——`MAX_JSONL_SCAN` 采样帽 + SKIP_NAMES 黑名单 + dot 目录时效过滤。
+- **C4 发现器要限幅**：无 cap 的递归 jsonl 扫描会啃穿 `AppData\Local\Microsoft` 这类巨型树——`MAX_JSONL_SCAN` 采样帽 + SKIP_NAMES 黑名单 + BUDGET 遍历预算。
+- **C5 e2e 被陈旧扫描缓存污染**：server 启动加载 `.cache/scan.json`（6h TTL），上一轮**真实 home** 的缓存让 fixture 测试拿到真实机器列表。处置：`SESSIONCLEAR_CACHE` 环境变量隔离测试缓存目录（测试必设）。
+- **C6 fixture 的 sidecar mtime 要逐文件 utimes**：只设目录 mtime 不够——dirStat 取**内部文件**最大 mtime，新写入的子文件会把旧会话顶成"最新"，计划器排序全错。
+- **C7 断言 API 返回体先看路由包装**：`/api/sessions` 的 `{jobId}` 在 `body` 里，写成 `res.jobId` 得 undefined → poll 死循环假超时。
+- **C8 删除后 overview 缓存必须作废**：delete job done → `scanCache=null`，且 GET overview 在无缓存时自动触发重扫返回 202——前端统一 `overviewReady()` 轮询到 200 再取数。
+
+## D. 同类项目调研（2026-12-01，指导取舍）
+
+- **cc-clean**（moonrailgun）：会话**字段级无损瘦身**（内嵌 base64 图片、命令输出、冗余快照，16 项清理，不破坏 resume）。与本项目"整会话删除"互补，列入 roadmap 高级功能。
+- **chc / Claude History Cleaner**：LAST ACTIVE 列、**5 分钟内活跃会话删除警告**、空会话自动检测、按项目分组——前两者已吸收进本 UI（⚡ 标记+焚毁单警示、「空会话」快选）。
+- **ai-data-extractor**（844★）：10 家工具会话归一化导出 JSONL——"删除前导出"列入 roadmap。
+- **Skiff**（Tauri+Rust）：通用磁盘清理+AI 会话规则，重依赖；本项目零依赖+中文生态覆盖（WorkBuddy/ZCode/CodeArts/DevEco 均不在其列）是差异化。
+- **cccleaner/bobby-sweeper**：确认 `.claude`/`.codex` 附属目录（todos/shell-snapshots/debug/plans）分级清理思路与本项目 sidecar 成对删除一致。

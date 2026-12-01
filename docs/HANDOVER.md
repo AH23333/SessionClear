@@ -4,51 +4,46 @@
 
 ## 0. 项目坐标
 
-- 路径：`D:\Visual Studio Code\Something\SessionClear`（本机真实用户目录 `C:\Users\34697`；**若在工具/沙盒环境跑，必设 `SESSIONCLEAR_HOME` 或 `--home`**）
-- 运行：`npm start` → http://127.0.0.1:53129；CLI：`node bin/sessionclear.js scan --home C:\Users\34697`
-- 测试：`npm test`（node tests/run.js —— **fixture 隔离测试，不碰真实用户数据**）
-- 数据主权：所有删除默认预览模式；`apps.json` 是注册表设计正本。
+- 路径：`D:\Visual Studio Code\Something\SessionClear`（本机真实用户目录 `C:\Users\34697`；**若在工具/沙盒环境跑，必设 `SESSIONCLEAR_HOME` 或 `--home`**，测试另设 `SESSIONCLEAR_CACHE`）
+- UI：`npm start` → http://127.0.0.1:53129 （当前有一个实例正在跑，`tasklist | findstr node` 现读为准）
+- CLI：`node bin/sessionclear.js scan --home C:\Users\34697`
+- 测试：`npm test`（node tests/run.js —— **fixture 隔离，不碰真实用户数据**，当前基线 **23/23 绿**）
+- git：小步提交、作者身份 `-c user.name=AH -c user.email=ah@localhost` 注入（不改 git config）；提交信息 ASCII 单行内联（多行中文须落盘 -F，见 PITFALLS 惯例）。
 
-## 1. 当前进度快照（2026-12-01 · 提交历史以 `git log --oneline` 现读为准）
+## 1. 当前进度快照（2026-12-01）
 
-| 单元 | 状态 |
-|---|---|
-| CLI v0.1（scan/list/plan/clean + 4 适配器 + dry 默认 + 进程锁 + selfProtect） | ✅ 已用真实数据验收（deveco 79 会话 / zcode 141 / workbuddy 72 / trae 39+779） |
-| cleaner 加固：opencode-db 分批事务/进度回调/VACUUM 空间闸/event 三路级联/meta-db 级联 | ✅ 代码就位，⏳ 待 fixture 测试证明 |
-| discover.js 自动发现（三签名 + 黑名单/限幅） | ✅ 代码就位，⏳ 冒烟未跑 |
-| job-worker 行协议 + server.js（REST + 任务队列 + overview 缓存） | ✅ 代码就位，⏳ e2e 未测 |
-| web/ 档案柜 UI（index/style/app 三件已写） | ⏳ 未启动实测（截图/交互验证在下一步） |
-| docs：PRODUCT / PITFALLS（本文配套） | ✅ 首版 |
+| 单元 | 状态 | 验证证据 |
+|---|---|---|
+| CLI v0.1（scan/list/plan/clean + 4 适配器 + dry 默认 + 进程锁 + selfProtect + VACUUM 空间闸） | ✅ | 真实数据：devco 79 会话/25.55GB、wb 72、zcode 141、trae 39+779 |
+| 自动发现 discover（jsonl/opencode-db/vscdb 三签名 + 名称启发 + 预算 + 存储级去重） | ✅ | 真机检出 Kiro/codearts×2/AutoClaw/opencode 独立版等 7 个未注册 agent；pnpm-cache 假阳已杀 |
+| 会话标题可读化（meta-db / jsonl summary 窥探 / opencode 泛型兜底 / vscdb kv） | ✅ | WorkBuddy 真机列表全显中文标题（"整理课程ppt知识要点"等）；测试 T1b/T7 覆盖 |
+| server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 T8 |
+| web UI（档案柜 + 焚毁单 + 任务坞 + 快选/搜索/⚡活跃警告） | ✅ | 浏览器实测截图：索引页 13 应用/28.73GB、WorkBuddy 明细、Trae 明细、卡片选中态 |
+| 测试基线 | **23/23** | `npm test` 全绿（本轮） |
+
+提交历史（`git log --oneline` 现读为准，此处为里程碑）：骨架→CLI→发现器→worker+server→UI→修复批（sidecar 假会话/发现去重/标题）→测试。
 
 ## 2. 下一步（按序）
 
-1. **UI 实测**：设 `SESSIONCLEAR_HOME=C:\Users\34697` 起服务，Playwright 开 http://127.0.0.1:53129 截图验收（boot-scan→rail→ledger→焚毁单全流程走一遍，只删 fixture 不删真数据）。
-2. 语法全检 `node --check` → `npm test`（fixture 全流程）→ 修到全绿。
-3. README 改写为 v0.2（UI 用法），同步更新本文件与 PITFALLS（新坑随时追加编号）。
-5. roadmap（未排期）：删除历史页、定时扫描、豆包类缓存的一键清理细分项、发现器对 `~/.claude projects` 变体的适配。
+1. **真实删除首战**（等用户拍板）：建议先 `plan --app devco --keep-days 14` 预览 → 用户确认 → 关闭 DevEco 后 `clean --yes --backup`。VACUUM 26GB 预计数分钟且需 ~28GB 空闲（当前 C 盘 14.4GB **不够**！见 PITFALLS A7——先清别的或只删不压，VACUUM 待空间富余再做）。
+2. roadmap（调研所得，见 PITFALLS D 节）：字段级瘦身（cc-clean 式）、删除前导出、备份区 7 天自动老化清理、定时扫描。
+3. 已知小瑕疵未修：overview 缓存里注册的 0 会话应用仍占位（前端已隐藏）；`sessions job` 对 workbuddy `workspace/sessions` 未建模（B3）。
 
-## 3. 测试基线（npm test 应有断言）
-
-- T1 file-sessions：fixture jsonl+sidecar 计数/字节，`plan --keep-last 1` 保留最新
-- T2 opencode-db：fixture sqlite（session1/2/3 不同时间 + event 三路 aggregate）删除后残留会话完好，event 级联归零对应行，小库 vacuum 生效
-- T3 selfProtect：Loomy 库带 force=false 拒删；running 进程守卫 mock（名字不存在即放行）
-- T4 VACUUM 空间闸：注入假 diskFree=1MB → 只删不压 + vacuumSkip 提示
-- T5 server：/api/overview→202→scan job→apps 含 fixture；/api/delete 无 confirm token → 400；带 token → 文件真删 + 缓存作废
-- T6 discover：fixture 目录三签名各命中一次，黑名单目录不误报
-
-## 4. 关键设计决定（别推翻）
+## 3. 关键设计决定（别推翻）
 
 - 删除语义按 kind 分发，**vscdb 只整工作区删**（B4）；Loomy `selfProtect`（B6）
 - 单并发任务队列（VACUUM 独占），worker 独立进程（C3），行协议 stdout JSON + stderr 过滤 ExperimentalWarning
-- 默认不碰非注册路径；UI 的删除永远走「焚毁单」双重确认
+- event 删除三路级联且**先于正文删**（A10）
+- 默认不碰非注册路径；UI 删除永远走「抄写 DELETE」双重确认；⚡5 分钟活跃警告
 
-## 5. 本机已知的真实目标（验收参照）
+## 4. 真实数据参考读数（本机）
 
-| app | 关键读数值 |
+| app | 读数 |
 |---|---|
-| devco | db ≈25.5GB / 79 会话 / event≈247万行 |
-| loomy | 95 会话 / 263MB（当前会话在里面，只读演示） |
-| zcode | 141 会话 + artifacts 60 dir |
-| workbuddy | projects 72 jsonl + file-history/traces |
-| trae | workspaceStorage 39 目录 + History 779 目录 |
-| doubao | 展示型（Sessions 4 文件） |
+| devco | db 25.57GB / 80 会话 / event≈247万行（**C 盘空间大户**） |
+| loomy | 95 会话 / 263MB（selfProtect） |
+| zcode | 201 会话（141 db + 60 artifacts） |
+| workbuddy | 72 会话 535MB + fh 22 + traces 86 |
+| trae | 39 工作区 217MB + History 779 目录 115MB |
+| opencode(独立) | 201 会话 252MB（标题泛型 vv-desktop → 已走首消息兜底） |
+| 合计检出 | 13 应用 / 1710 会话 / 28.73 GB |

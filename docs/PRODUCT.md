@@ -70,14 +70,31 @@ flowchart LR
 
 单任务串行（VACUUM 26GB 可能数分钟），重活全部丢子进程 worker，HTTP 服务不阻塞。
 
-## 5. 自动发现（discover.js）
+## 5. 会话标题可读化（v0.2 特性）
+
+「看不见内容就不敢删」——四类来源统一收敛到 `label`（标题）+ `extra`（路径/工作区副行）：
+
+| 存储 | 标题来源 | 兜底链 |
+|---|---|---|
+| file-sessions | 元数据库 `sessions.title/custom_title`（WorkBuddy） | jsonl 首行 `summary` → 首条 user 文本 → `工作区/文件名` |
+| opencode-db | `session.title` | 泛型名检测（同 title>60%）→ 首条 user text part → id |
+| vscdb | `state.vscdb ItemTable['chat.ChatSessionStore.index']` 最近 3 条 title | `chatSessions/*.json` → 解码后的工作区路径 |
+| file-sessions-dir | —（目录名即语义） | 目录名 |
+
+## 6. 同类项目对照（详见 PITFALLS D 节）
+
+cc-clean（字段瘦身）/ chc（活跃警告已吸收）/ ai-data-extractor（导出）/ Skiff（重壳）。
+**差异化**：零依赖、四类存储统一建模、中文生态 agent 覆盖（WorkBuddy/ZCode/CodeArts/DevEco/OpenCode 独立版）、删除三重护栏（dry 默认 + 抄写 DELETE + 进程/selfProtect 闸）。
+
+## 7. 自动发现（discover.js）
 
 对 HOME、AppData 三处、`.local/share`、ProgramData、Documents 的第一层候选目录探三种签名：
 A `**/*.jsonl`≥2 → file-sessions（限制采样上限防爆走）；B `*.db` 只读打开含 `session`+时间列 → opencode-db；C `User/workspaceStorage/*/state.vscdb` → vscdb。
 命中者带 `auto:` 前缀 id 与「自动发现」标；命中注册表路径前缀的跳过（防重复）。
 
-## 6. 已知边界 / Roadmap
+## 8. 已知边界 / Roadmap
 
 - workbuddy `workspace/sessions`（2.4 万小文件 kv）未建模为会话，只暴露 projects——待逆向其会话树语义。
 - vscdb 无法单会话删除（会话在 sqlite kv + 云端）；UI 标「按工作区整删」。
 - 未做定时自动清理（建议先观察一段时间误伤率）。
+- Roadmap（调研驱动）：字段级无损瘦身（cc-clean 式，处理单条大会话内图片/输出）；删除前导出 JSONL 归档；`backups/` 7 天自动老化；DevEco 26GB 库的 VACUUM 磁盘不足时引导分批。
