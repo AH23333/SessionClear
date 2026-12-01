@@ -32,30 +32,48 @@ function buildFixture(root) {
   fs.writeFileSync(path.join(proj, 'bbb.jsonl'), 'x'.repeat(500));
   fs.writeFileSync(path.join(proj, 'ccc.jsonl'), 'x'.repeat(300));
   fs.writeFileSync(path.join(proj, 'notes.txt'), 'not a session');
+  // qoder 式：jsonl 首行 summary → 标题窥探来源
+  fs.writeFileSync(path.join(proj, 'ddd.jsonl'), JSON.stringify({ type: 'summary', summary: '测试标题窥探-重构表达式引擎' }) + '\n' + JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
+  // WorkBuddy 式 meta-db：sessions(id,title,custom_title)
+  const mdb = path.join(H, '.fakesess', 'meta.db');
+  const m = new DatabaseSync(mdb);
+  m.exec('create table sessions(id text primary key, title text, custom_title text)');
+  m.prepare('insert into sessions values(?,?,?)').run('aaa', '整理课程ppt知识要点', null);
+  m.prepare('insert into sessions values(?,?,?)').run('bbb', '', '自定义标题-网关评审');
+  m.close();
   const old = (Date.now() - 100 * DAY) / 1000, mid = (Date.now() - 60 * DAY) / 1000, now = Date.now() / 1000;
   fs.utimesSync(path.join(proj, 'aaa.jsonl'), old, old);
   fs.utimesSync(path.join(proj, 'aaa', 'subagents', 'a.log'), old, old);
   fs.utimesSync(path.join(proj, 'aaa', 'subagents', 'agent-1.jsonl'), old, old);
   fs.utimesSync(path.join(proj, 'aaa', 'subagents'), old, old);
-  fs.utimesSync(path.join(proj, 'aaa'), old, old);
   fs.utimesSync(path.join(proj, 'bbb.jsonl'), mid, mid);
   fs.utimesSync(path.join(proj, 'ccc.jsonl'), now, now);
+  const dddT = (Date.now() - 90 * DAY) / 1000;
+  fs.utimesSync(path.join(proj, 'ddd.jsonl'), dddT, dddT);
   // B) opencode-db fixture
   fs.mkdirSync(path.join(H, '.fakedb'), { recursive: true });
   const dbp = path.join(H, '.fakedb', 'data.db');
   mkOpencodeDb(dbp);
-  // C) vscdb fixture
+  // C) vscdb fixture（hash3 用真 sqlite + ChatSessionStore.index 标题）
   const ws = path.join(H, '.fakevsc', 'User', 'workspaceStorage');
   for (const [h, age] of [['hash1', 40 * DAY], ['hash2', 1 * DAY]]) {
     fs.mkdirSync(path.join(ws, h), { recursive: true });
     fs.writeFileSync(path.join(ws, h, 'state.vscdb'), 'x'.repeat(50000));
     fs.writeFileSync(path.join(ws, h, 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/' + h }));
   }
+  fs.mkdirSync(path.join(ws, 'hash3'), { recursive: true });
+  {
+    const vdb = new DatabaseSync(path.join(ws, 'hash3', 'state.vscdb'));
+    vdb.exec('create table ItemTable(key text primary key, value blob)');
+    vdb.prepare('insert into ItemTable values(?,?)').run('chat.ChatSessionStore.index', JSON.stringify({ version: 1, sessions: [{ title: 'Kiro测试会话-登录重构' }, { title: '另一条会话' }] }));
+    vdb.close();
+    fs.writeFileSync(path.join(ws, 'hash3', 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/hash3' }));
+  }
   // D) 假阳负例：非会话名目录里的 jsonl（pnpm-cache 型）不得被当成会话容器
   fs.mkdirSync(path.join(H, '.fakecache', 'files'), { recursive: true });
   fs.writeFileSync(path.join(H, '.fakecache', 'files', 'meta1.jsonl'), '{}\n');
   fs.writeFileSync(path.join(H, '.fakecache', 'files', 'meta2.jsonl'), '{}\n');
-  return { H, proj, dbp, ws };
+  return { H, proj, dbp, ws, mdb };
 }
 
 function mkOpencodeDb(p) {
@@ -97,9 +115,19 @@ const appInfo = { id: 'fakesess' };
 
 console.log('== T1 file-sessions 扫描 ==');
 let info1;
-ok('store 定位+计数=3', () => {
+ok('store 定位+计数=4', () => {
   info1 = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true });
-  assert.strictEqual(info1.sessions.length, 3);
+  assert.strictEqual(info1.sessions.length, 4);
+});
+ok('meta-db 标题优先 + jsonl 首行 summary 窥探', () => {
+  const withMeta = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true, 'meta-db': f1.mdb });
+  const a = withMeta.sessions.find(s => s.id === 'aaa');
+  const b = withMeta.sessions.find(s => s.id === 'bbb');
+  const d = withMeta.sessions.find(s => s.id === 'ddd');
+  assert.strictEqual(a.label, '整理课程ppt知识要点', a.label);
+  assert.strictEqual(b.label, '自定义标题-网关评审', b.label);
+  assert.strictEqual(d.label, '测试标题窥探-重构表达式引擎', d.label);
+  assert.ok(a.extra.includes('aaa.jsonl'), 'extra 保留路径线索');
 });
 ok('sidecar 目录计入体积', () => {
   const a = info1.sessions.find(s => s.id === 'aaa');
@@ -110,17 +138,18 @@ ok('notes.txt 不当会话', () => {
 });
 
 console.log('== T2 计划器 ==');
-ok('keep-last 1 → 删 aaa bbb', () => {
+ok('keep-last 1 → 删 aaa bbb ddd', () => {
   const p = planSessions(info1.sessions, { keepLast: 1 });
   assert.strictEqual(p.keep.length, 1); assert.strictEqual(p.keep[0].id, 'ccc');
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'bbb', 'ddd']);
 });
-ok('keep-days 70 → 只删 aaa', () => {
+ok('keep-days 70 → 删 aaa ddd', () => {
   const p = planSessions(info1.sessions, { keepDays: 70 });
-  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa']);
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd']);
 });
 ok('before 明确日期', () => {
   const p = planSessions(info1.sessions, { before: new Date(Date.now() - 70 * DAY).toISOString().slice(0, 10) });
-  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa']);
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd']);
 });
 
 console.log('== T3 opencode-db 扫描 ==');
@@ -138,7 +167,7 @@ const bk = path.join(F1, 'backup');
 ok('删目标文件与 sidecar，保新，留备份', () => {
   const drop = info1.sessions.filter(s => s.id !== 'ccc');
   const r = cleanFiles(appInfo, {}, drop, true, bk);
-  assert.strictEqual(r.items, 3); // aaa.jsonl + aaa sidecar 目录 + bbb.jsonl
+  assert.strictEqual(r.items, 4); // aaa.jsonl + aaa sidecar + bbb.jsonl + ddd.jsonl
   assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa.jsonl')), 'aaa.jsonl 应删');
   assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa')), 'sidecar 应删');
   assert.ok(!fs.existsSync(path.join(f1.proj, 'bbb.jsonl')), 'bbb.jsonl 应删');
@@ -184,14 +213,13 @@ ok('空间不足 → 只删不压并提示', () => {
 });
 
 console.log('== T7 vscdb 与 glob ==');
-ok('workspaceStorage 枚举', () => {
-  const info = scanStore({ kind: 'vscdb', path: path.join(f1.ws, '..') });
-  const roots = info;
-  const info2 = scanStore({ kind: 'vscdb', path: f1.ws, wsBase: true });
-  // vscdb adapter 期望 path==workspaceStorage 目录
+ok('workspaceStorage 枚举 + kv 会话标题摘要', () => {
   const info3x = scanStore({ kind: 'vscdb', path: f1.ws });
-  assert.strictEqual(info3x.sessions.length, 2);
-  assert.ok(info3x.sessions[0].label.includes('demo'), info3x.sessions[0].label);
+  assert.strictEqual(info3x.sessions.length, 3);
+  const h3 = info3x.sessions.find(s => s.id === 'hash3');
+  assert.ok(h3.label.includes('Kiro测试会话'), 'hash3 label=' + h3.label);
+  const h1 = info3x.sessions.find(s => s.id === 'hash1');
+  assert.ok(h1.label.includes('demo'), h1.label);
 });
 ok('通配路径解析（单层 * 段）', () => {
   fs.mkdirSync(path.join(F1, 'wild', 'one'), { recursive: true });
@@ -251,7 +279,7 @@ async function awaitMain() {
       const r = await fetch(base + '/'); const t = await r.text();
       assert.strictEqual(r.status, 200); assert.ok(t.includes('焚 毁 单'), 'page marker');
     });
-    await okAsync('sessions job：fakesess=3 条', async () => {
+    await okAsync('sessions job：fakesess=4 条', async () => {
       const body = await overviewReady();
       const app = body.apps.find(a => a.id === 'auto:.fakesess');
       const idx = app.stores.findIndex(s => s.kind === 'file-sessions');
@@ -259,7 +287,7 @@ async function awaitMain() {
       for (let k = 0; k < 60; k++) { res = await jget('/api/sessions?app=' + encodeURIComponent(app.id) + '&store=' + idx); if (res.code === 200) break; await new Promise(x => setTimeout(x, 500)); }
       const j = await poll(res.body.jobId);
       assert.strictEqual(j.state, 'done');
-      assert.strictEqual(j.result.items.length, 3, JSON.stringify(j.result.items.map(x => x.id)));
+      assert.strictEqual(j.result.items.length, 4, JSON.stringify(j.result.items.map(x => x.id)));
     });
     await okAsync('缺 confirm token → 400', async () => {
       const body = await overviewReady();
