@@ -93,6 +93,9 @@ kbd{font-family:var(--mono);background:#00000030;border:1px solid var(--line2);b
 .chip{font-family:var(--mono);font-size:11px;border:1px solid var(--line2);border-radius:20px;padding:5px 12px;color:var(--tx2);cursor:pointer;transition:.15s}
 .chip:hover{color:var(--tx)}
 .chip.on{background:var(--flare);border-color:var(--flare);color:#160b06;font-weight:700}
+.chip.aux{opacity:.55;border-style:dashed}
+.chip.aux.on{opacity:1}
+.aux-banner{padding:9px 14px;font-size:12px;color:var(--gold);background:#c9a24b12;border-bottom:1px dashed #c9a24b44}
 .toolbar{display:flex;gap:14px;align-items:center;margin:12px 0}
 .search{flex:1;background:#0c0f11;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:9px 14px;font-size:13px;font-family:var(--mono)}
 .search:focus{outline:none;border-color:var(--flare)}

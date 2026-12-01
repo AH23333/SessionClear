@@ -113,8 +113,8 @@ function openApp(a) {
   const chips = $('#store-chips'); chips.innerHTML = '';
   a.stores.forEach((s, i) => {
     const c = document.createElement('button');
-    c.className = 'chip' + (i === S.store ? ' on' : '');
-    c.textContent = s.kind + ' · ' + s.sessions + ' 条 · ' + human(Math.max(s.bytes, s.dbBytes || 0));
+    c.className = 'chip' + (i === S.store ? ' on' : '') + (s.aux ? ' aux' : '');
+    c.textContent = (s.storeLabel || s.kind) + ' · ' + s.sessions + ' 条 · ' + human(Math.max(s.bytes, s.dbBytes || 0));
     c.title = s.path;
     c.onclick = () => { S.store = i; loadSessions(); chips.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); c.classList.add('on'); };
     chips.appendChild(c);
@@ -132,6 +132,7 @@ async function loadSessions() {
     const done = await pollJob(body.jobId, j => { if (j.progress) $('#rows-loading').textContent = '开卷清点 ' + (j.progress.done || 0) + '/' + (j.progress.total || '?'); });
     S.sessions = done.result.items;
     S.lockNow = done.result.running || (S.app.stores[S.store].selfProtect && !window.forceMode);
+    S.auxNow = !!done.result.aux; S.auxLabel = done.result.storeLabel || '';
     $('#rows-loading').classList.add('hide');
     if (!S.sessions.length) $('#rows-empty').classList.remove('hide');
     renderRows();
@@ -142,6 +143,12 @@ async function loadSessions() {
 
 function renderRows() {
   const tb = $('#rows'); tb.innerHTML = '';
+  let bn = $('#aux-banner');
+  if (S.auxNow) {
+    if (!bn) { bn = document.createElement('div'); bn.id = 'aux-banner'; bn.className = 'aux-banner'; document.querySelector('.rows-wrap').prepend(bn); }
+    bn.textContent = 'ⓘ ' + S.auxLabel + ' —— 附属数据（日志/快照/缓存），不是会话记录，不参与会话恢复；可删但请知悉其性质。';
+    bn.classList.remove('hide');
+  } else if (bn) bn.classList.add('hide');
   const f = S.filter.toLowerCase();
   const list = S.sessions.filter(s => !f || (s.label + ' ' + (s.extra || '') + ' ' + s.id).toLowerCase().includes(f));
   for (const s of list) {

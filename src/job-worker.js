@@ -44,6 +44,7 @@ async function run() {
           dbBytes: info.dbBytes || 0, dbErr: info.err || null,
           exists: fs.existsSync(util.resolvePaths(s.path)[0] || 'x') || !!info.sessions.length,
           vacuum: !!s.vacuum, selfProtect: !!s.selfProtect, def: s,
+          storeLabel: s.label || '', aux: !!s.aux,
           lockedBy: null,
         };
       });
@@ -73,6 +74,7 @@ async function run() {
             firstMs: times.length ? Math.min(...times) : 0, lastMs: times.length ? Math.max(...times) : 0,
             dbBytes: info.dbBytes || s.probeBytes || 0, dbErr: info.err || null, exists: true,
             vacuum: info.kind === 'opencode-db', auto: true, def: s,
+            storeLabel: s.label || '', aux: !!s.aux,
           };
         }).filter(s => s.sessions > 0 || s.dbBytes > 0);
         if (!stores.length) continue;
@@ -91,7 +93,7 @@ async function run() {
     const items = info.sessions.sort((a, b) => b.lastMs - a.lastMs).map(s => ({
       id: s.id, label: s.label, extra: s.extra || '', lastMs: s.lastMs, bytes: s.bytes, files: s.files || 0,
     }));
-    S({ ev: 'result', data: { kind: info.kind, running: info.running, items, dbPath: info.dbPath || null, dbBytes: info.dbBytes || 0 } });
+    S({ ev: 'result', data: { kind: info.kind, running: info.running, items, dbPath: info.dbPath || null, dbBytes: info.dbBytes || 0, storeLabel: storeDef.label || '', aux: !!storeDef.aux } });
   } else if (job.type === 'delete') {
     const app = job.app;
     const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
