@@ -295,6 +295,41 @@ ok('通配路径解析（单层 * 段）', () => {
   assert.ok(got.some(g => /wild\/one\/y\.txt$/.test(g.replace(/\\/g, '/'))), JSON.stringify(got));
 });
 
+console.log('== T9 安全护栏 ==');
+ok('rootGuard 拒绝危险根（盘根/HOME顶层/AppData）', () => {
+  assert.ok(util.rootGuard('D:/'), '盘根应拒绝');
+  assert.ok(util.rootGuard(util.HOME), 'HOME 顶层应拒绝');
+  assert.ok(util.rootGuard(path.join(util.HOME, 'AppData', 'Roaming')), 'AppData/Roaming 应拒绝');
+  assert.ok(util.rootGuard('C:/Windows'), 'Windows 应拒绝');
+  assert.strictEqual(util.rootGuard(f1.proj), null, '正常会话根应放行');
+});
+ok('适配器命中危险根 → err 且零枚举', () => {
+  const info = scanStore({ kind: 'file-sessions-dir', path: path.join(util.HOME, 'AppData', 'Roaming') });
+  assert.strictEqual(info.sessions.length, 0);
+  assert.ok(info.err && /禁止|不允许|危险/.test(info.err), 'err=' + info.err);
+});
+ok('scope 逃逸目标 → 拒绝删除（SCOPE-REJECTED）', () => {
+  const victim = path.join(F1, 'victim.txt');
+  fs.writeFileSync(victim, 'do not delete me');
+  const fake = [{ id: 'evil', targets: [victim], scope: path.join(F1, 'nowhere'), lastMs: Date.now(), bytes: 1 }];
+  const r = cleanFiles({ id: 'x' }, {}, fake, true, null);
+  assert.ok(fs.existsSync(victim), '逃逸目标必须存活');
+  assert.ok(r.skipped.some(s => /SCOPE-REJECTED/.test(s)), JSON.stringify(r.skipped));
+});
+ok('WAL 过大 + 要求备份 → fail-closed 拒绝执行', () => {
+  const dbw = path.join(F1, 'wal.db');
+  const d0 = new DatabaseSync(dbw);
+  d0.exec('create table session(id text primary key, time_updated int)');
+  d0.prepare('insert into session values(?,?)').run('w1', Date.now() - 100 * DAY);
+  d0.close();
+  fs.writeFileSync(dbw + '-wal', 'y'.repeat(11 * 1048576));
+  const bd = path.join(F1, 'wbak'); fs.mkdirSync(bd, { recursive: true });
+  assert.throws(() => cleanOpencodeDb({ dbPath: dbw, vacuum: true }, [{ id: 'w1' }], true, bd), /WAL/);
+  const chk = new DatabaseSync(dbw, { readOnly: true });
+  assert.strictEqual(chk.prepare('select count(*) c from session').get().c, 1, '拒绝后数据应完好');
+  chk.close();
+});
+
 // ================= e2e server phase =================
 console.log('== T8 server e2e ==');
 awaitMain();
