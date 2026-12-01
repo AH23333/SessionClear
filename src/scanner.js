@@ -141,6 +141,7 @@ function scanDirSessions(store) {
       if (!e.isDirectory()) continue;
       const fp = path.join(root, e.name);
       const d = dirStat(fp);
+      if (!d.files) continue; // 空壳目录不算会话（如 dsh/sessions/v1 版本占位）
       sessions.push({
         id: e.name, lastMs: d.maxM || fs.statSync(fp).mtimeMs, bytes: d.bytes, files: d.files,
         label: (store.labelPrefix || '') + e.name.slice(0, 80),
