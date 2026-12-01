@@ -57,6 +57,18 @@ function buildFixture(root) {
   fs.mkdirSync(path.join(H, '.dshfake', 'sessions'), { recursive: true });
   fs.writeFileSync(path.join(H, '.dshfake', 'sessions', 'rollout-001.jsonl.zstd'), 'x'.repeat(900));
   fs.writeFileSync(path.join(H, '.dshfake', 'sessions', 'rollout-002.jsonl.zstd'), 'x'.repeat(600));
+  // D3) dsh 真格式：sessions/<proj>/<uuid>/session.v4.jsonl.zstd（dir+标题提示）
+  const dshDir = path.join(H, '.dshfake2', 'sessions', 'projA', 'sess-aaaa');
+  fs.mkdirSync(dshDir, { recursive: true });
+  const sessLine = JSON.stringify({ type: 'session', version: 4, id: 'sess-aaaa', createdAt: Date.now() - 10 * DAY, cwd: 'D:/demo/projA', agentPreset: 'standard', origin: 'subagent' });
+  const userLine = JSON.stringify({ type: 'message', role: 'user', content: '调通支付回调重试逻辑' });
+  fs.writeFileSync(path.join(dshDir, 'session.v4.jsonl.zstd'), require('zlib').zstdCompressSync(Buffer.from(sessLine + '\n' + userLine + '\n')));
+  // D4) marscode 式 json-array
+  fs.mkdirSync(path.join(H, '.marsfake', 'chat', 'uid1'), { recursive: true });
+  fs.writeFileSync(path.join(H, '.marsfake', 'chat', 'uid1', 'chat_histories.json'), JSON.stringify([
+    { chatId: 'c1', timestamp: Date.now() - 20 * DAY, turns: [{ query: '生成一个冒泡排序算法' }, { query: '再优化成快排' }] },
+    { chatId: 'c2', timestamp: Date.now() - 3 * DAY, turns: [{ query: '<span class=t>带标签的标题清洗测试</span>' }] },
+  ]));
   // B) opencode-db fixture
   fs.mkdirSync(path.join(H, '.fakedb'), { recursive: true });
   const dbp = path.join(H, '.fakedb', 'data.db');
@@ -68,6 +80,9 @@ function buildFixture(root) {
     fs.writeFileSync(path.join(ws, h, 'state.vscdb'), 'x'.repeat(50000));
     fs.writeFileSync(path.join(ws, h, 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/' + h }));
   }
+  // hash2 注入真聊天证据（否则被 vscdb 过滤规则筛掉，影响 discover e2e）
+  fs.mkdirSync(path.join(ws, 'hash2', 'chatSessions'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'hash2', 'chatSessions', 's1.json'), JSON.stringify({ customTitle: 'hash2会话证据', requests: [{ message: { text: '证据消息' } }] }));
   fs.mkdirSync(path.join(ws, 'hash3'), { recursive: true });
   {
     const vdb = new DatabaseSync(path.join(ws, 'hash3', 'state.vscdb'));
@@ -87,6 +102,14 @@ function buildFixture(root) {
     vdb5.exec('create table ItemTable(key text primary key, value blob)');
     vdb5.prepare('insert into ItemTable values(?,?)').run('interactive.sessions', JSON.stringify([{ title: 'interactive会话标题验证' }]));
     vdb5.close();
+  }
+  // hash6: v2 索引 entries 对象形制
+  fs.mkdirSync(path.join(ws, 'hash6'), { recursive: true });
+  {
+    const vdb6 = new DatabaseSync(path.join(ws, 'hash6', 'state.vscdb'));
+    vdb6.exec('create table ItemTable(key text primary key, value blob)');
+    vdb6.prepare('insert into ItemTable values(?,?)').run('chat.ChatSessionStore.index', JSON.stringify({ version: 2, entries: { 's1': { sessionId: 's1', title: 'entries对象形制标题', lastMessageDate: Date.now(), isEmpty: false } } }));
+    vdb6.close();
   }
   // D) 假阳负例：非会话名目录里的 jsonl（pnpm-cache 型）不得被当成会话容器
   fs.mkdirSync(path.join(H, '.fakecache', 'files'), { recursive: true });
@@ -239,17 +262,32 @@ ok('空间不足 → 只删不压并提示', () => {
 });
 
 console.log('== T7 vscdb 与 glob ==');
-ok('workspaceStorage 枚举 + 三种标题源', () => {
+ok('只列有聊天数据的工作区 + 四种标题源', () => {
   const info3x = scanStore({ kind: 'vscdb', path: f1.ws });
-  assert.strictEqual(info3x.sessions.length, 5);
+  const ids = info3x.sessions.map(s => s.id).sort();
+  assert.deepStrictEqual(ids, ['hash2', 'hash3', 'hash4', 'hash5', 'hash6'], 'hash1 无聊天应被过滤: ' + JSON.stringify(ids));
   const h3 = info3x.sessions.find(s => s.id === 'hash3');
   assert.ok(h3.label.includes('Kiro测试会话'), 'hash3 kv: ' + h3.label);
   const h4 = info3x.sessions.find(s => s.id === 'hash4');
   assert.ok(h4.label.includes('编辑器快照标题测试'), 'hash4 chatSessions customTitle: ' + h4.label);
   const h5 = info3x.sessions.find(s => s.id === 'hash5');
   assert.ok(h5.label.includes('interactive会话标题验证'), 'hash5 interactive.sessions: ' + h5.label);
-  const h1 = info3x.sessions.find(s => s.id === 'hash1');
-  assert.ok(h1.label.includes('demo'), '无标题时回落工作区路径: ' + h1.label);
+  const h6 = info3x.sessions.find(s => s.id === 'hash6');
+  assert.ok(h6.label.includes('entries对象形制标题'), 'hash6 v2 entries obj: ' + h6.label);
+});
+ok('json-array（marscode 式）标题+时间+共享目标', () => {
+  const info = scanStore({ kind: 'json-array', path: path.join(f1.H, '.marsfake', 'chat', '*', 'chat_histories.json'), idField: 'chatId', titlePath: 'turns.-1.query', timeField: 'timestamp' });
+  assert.strictEqual(info.sessions.length, 2);
+  const c1 = info.sessions.find(s => s.id === 'c1');
+  assert.strictEqual(c1.label, '再优化成快排', c1.label); // -1 取末条
+  const c2 = info.sessions.find(s => s.id === 'c2');
+  assert.strictEqual(c2.label, '带标签的标题清洗测试', c2.label);
+  assert.ok(c1.sharedTarget && c1.targets[0].endsWith('chat_histories.json'));
+});
+ok('dsh 式 zstd 目录标题提示', () => {
+  const info = scanStore({ kind: 'file-sessions-dir', path: path.join(f1.H, '.dshfake2', 'sessions', 'projA') });
+  assert.strictEqual(info.sessions.length, 1);
+  assert.ok(info.sessions[0].label.includes('调通支付回调重试逻辑'), 'user msg: ' + info.sessions[0].label);
 });
 ok('通配路径解析（单层 * 段）', () => {
   fs.mkdirSync(path.join(F1, 'wild', 'one'), { recursive: true });

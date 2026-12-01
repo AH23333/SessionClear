@@ -91,7 +91,7 @@ async function run() {
     const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
     const info = storeInfoOf(app, storeDef);
     const items = info.sessions.sort((a, b) => b.lastMs - a.lastMs).map(s => ({
-      id: s.id, label: s.label, extra: s.extra || '', lastMs: s.lastMs, bytes: s.bytes, files: s.files || 0,
+      id: s.id, label: s.label, extra: s.extra || '', lastMs: s.lastMs, bytes: s.bytes, files: s.files || 0, sharedTarget: !!s.sharedTarget,
     }));
     S({ ev: 'result', data: { kind: info.kind, running: info.running, items, dbPath: info.dbPath || null, dbBytes: info.dbBytes || 0, storeLabel: storeDef.label || '', aux: !!storeDef.aux } });
   } else if (job.type === 'delete') {

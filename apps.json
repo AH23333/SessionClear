@@ -253,7 +253,7 @@
       "name": "MarsCode (京东)",
       "exe": ["MarsCode.exe"],
       "stores": [
-        { "kind": "file-sessions-dir", "path": "{HOME}/.marscode/chat/*", "unit": "file", "glob": "\\.json$", "label": "聊天历史档案" },
+        { "kind": "json-array", "path": "{HOME}/.marscode/chat/*/chat_histories.json", "idField": "chatId", "titlePath": "turns.-1.query", "timeField": "timestamp", "label": "聊天历史" },
         { "kind": "file-sessions-dir", "path": "{HOME}/.marscode/logs", "label": "日志", "aux": true }
       ]
     },

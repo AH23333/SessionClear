@@ -218,8 +218,10 @@ function openSlip() {
   });
   $('#slip-more').textContent = picked.length > 10 ? '… 以及另外 ' + (picked.length - 10) + ' 份' : '';
   const WARN_BASE = '<b>⚠ 警告</b>：会话数据删除后不可恢复（除勾选备份）。云端同步型软件（豆包/Trae 等）本地清除不代表云端记录消失；正在运行的应用会被拒绝写入。';
+  const sharedN = picked.filter(s => s.sharedTarget).length;
+  const sharedNote = sharedN ? '<br><b style="color:#b3412f">⚠ 存储粒度提示</b>：该存储的会话集中存放于同一文件，删除其中任一条 = 整个历史文件被删除（涉及 ' + sharedN + ' 条选中会话）。' : '';
   const hotN = picked.filter(s => Date.now() - s.lastMs < 5 * 60000).length;
-  document.querySelector('.slip-warn').innerHTML = WARN_BASE + (hotN ? '<br><b style="color:#b3412f">⚡ 批次含 ' + hotN + ' 个 5 分钟内活跃会话</b>——应用可能正在使用它们，删除后当前上下文即丢。' : '');
+  document.querySelector('.slip-warn').innerHTML = WARN_BASE + sharedNote + (hotN ? '<br><b style="color:#b3412f">⚡ 批次含 ' + hotN + ' 个 5 分钟内活跃会话</b>——应用可能正在使用它们，删除后当前上下文即丢。' : '');
   $('#slip-type').value = '';
   $('#slip-fire').disabled = true;
   $('#opt-force-wrap').classList.toggle('hide', true);

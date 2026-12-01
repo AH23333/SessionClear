@@ -142,9 +142,10 @@ function scanDirSessions(store) {
       const fp = path.join(root, e.name);
       const d = dirStat(fp);
       if (!d.files) continue; // 空壳目录不算会话（如 dsh/sessions/v1 版本占位）
+      const hint = d.files <= 50 ? dirTitleHint(fp) : '';
       sessions.push({
         id: e.name, lastMs: d.maxM || fs.statSync(fp).mtimeMs, bytes: d.bytes, files: d.files,
-        label: (store.labelPrefix || '') + e.name.slice(0, 80),
+        label: hint || e.name,
         targets: [fp],
       });
     }
@@ -152,8 +153,36 @@ function scanDirSessions(store) {
   return { kind: 'file-sessions-dir', label: store.path, sessions };
 }
 
-// kind=vscdb: workspaceStorage/<hash> dirs —— 附带从 state.vscdb kv / chatSessions 目录提取会话标题摘要
+// kind=vscdb: workspaceStorage/<hash> dirs —— 只列**确实有聊天数据**的工作区；标题三源提取
 const VSC_TITLE_KEYS = ['chat.ChatSessionStore.index', 'interactive.sessions', 'memento/interactive-session'];
+function hasChatEvidence(fp) {
+  const cs = path.join(fp, 'chatSessions');
+  try {
+    const files = fs.readdirSync(cs).filter(f => f.endsWith('.json'));
+    for (const f of files) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(cs, f), 'utf8'));
+        if ((j.requests && j.requests.length) || String(j.customTitle || j.title || '').trim()) return true;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  const dbp = path.join(fp, 'state.vscdb');
+  if (fs.existsSync(dbp)) {
+    let db;
+    try {
+      db = new DatabaseSync(dbp, { readOnly: true });
+      for (const key of VSC_TITLE_KEYS) {
+        try {
+          const r = db.prepare('select value from ItemTable where key=?').get(key);
+          const s = r ? String(r.value) : '';
+          if (s.length > 10 && s !== '[]' && s !== '{}' && /title|sessions|entries|header|initialPrompt/i.test(s)) { db.close(); return true; }
+        } catch (e) {}
+      }
+      db.close();
+    } catch (e) { return false; }
+  }
+  return false;
+}
 function vscdbTitleHints(fp) {
   const titles = [];
   const dbp = path.join(fp, 'state.vscdb');
@@ -166,8 +195,11 @@ function vscdbTitleHints(fp) {
           const row = db.prepare('select value from ItemTable where key=?').get(key);
           if (!row || !row.value) continue;
           const j = JSON.parse(String(row.value));
-          const list = Array.isArray(j) ? j : (j.sessions || j.entries || []);
-          for (const s of list.slice(-3).reverse()) {
+          let list = Array.isArray(j) ? j : (j.sessions || j.entries || []);
+          if (!Array.isArray(list)) list = Object.values(list); // v2 索引：entries 是 {id:{...}} 对象
+          const dated = list.map(s => ({ s, t: (s.lastMessageDate || (s.timing && s.timing.lastRequestEnded) || 0) })).sort((a, b) => a.t - b.t).slice(-3).reverse();
+          for (const { s } of dated) {
+            if (s.isEmpty) continue;
             const t = String(s.title || s.customTitle || s.label || s.header || s.initialPrompt || '').trim();
             if (t && !titles.includes(t.slice(0, 50))) titles.push(t.slice(0, 50));
           }
@@ -205,6 +237,7 @@ function scanVscdb(store) {
     for (const e of ents) {
       if (!e.isDirectory()) continue;
       const fp = path.join(root, e.name);
+      if (!hasChatEvidence(fp)) continue; // 无聊天数据的工作区不算会话条目
       const d = dirStat(fp);
       let ws = '';
       try {
@@ -282,12 +315,96 @@ function scanOpencodeDb(store) {
   return { kind: 'opencode-db', label: store.path, dbPath, dbBytes, err, sessions };
 }
 
+// DSH 式：目录内首个 .zstd/.jsonl → 解出 session 头/首条用户消息当标题
+function dirTitleHint(dir) {
+  const zlib = require('zlib');
+  let files = []; try { files = fs.readdirSync(dir); } catch (e) { return ''; }
+  const data = files.find(f => /\.(zstd|jsonl|json)$/i.test(f));
+  if (!data) return '';
+  let text = '';
+  try {
+    const raw = fs.readFileSync(path.join(dir, data));
+    if (/\.zstd$/i.test(data)) { if (!zlib.zstdDecompressSync) return ''; text = zlib.zstdDecompressSync(raw).toString('utf8'); }
+    else text = raw.toString('utf8');
+  } catch (e) { return ''; }
+  let head = null;
+  for (const line of text.split('\n').slice(0, 12)) {
+    if (!line.trim()) continue;
+    let j; try { j = JSON.parse(line); } catch (e) { continue; }
+    if (j.type === 'session' && j.cwd) head = j;
+    const t = jsonlPeekLine(j);
+    if (t) return t;
+  }
+  if (head) {
+    const cwd = String(head.cwd).replace(/\\/g, '/');
+    const leaf = cwd.split('/').filter(Boolean).pop() || cwd;
+    return 'DSH会话 · ' + leaf + (head.agentPreset ? ' · ' + head.agentPreset : '') + (head.origin === 'subagent' ? '（子代理）' : '');
+  }
+  return '';
+}
+function jsonlPeekLine(j) {
+  if (j.type === 'summary' && j.summary) return String(j.summary).trim().slice(0, 90);
+  if (j.type === 'response_item' && j.payload && j.payload.type === 'message' && j.payload.role === 'user') {
+    const c = j.payload.content;
+    const t = Array.isArray(c) ? (c.map(x => x.text || x.input_text || '').filter(Boolean).join(' ')) : String(c || '');
+    const clean = t.replace(/^<(system-reminder|user-instructions)[^>]*>[\s\S]*?<\/\1>\s*/i, '').trim();
+    if (clean && !/AGENTS.md instructions|environment_context/.test(clean.slice(0, 60))) return clean.slice(0, 90);
+  }
+  const msg = j.message || j;
+  if (msg.role === 'user' || j.role === 'user') {
+    const c = (msg.content !== undefined ? msg.content : j.content);
+    let txt = '';
+    if (Array.isArray(c)) { const t = c.find(x => x && typeof x.text === 'string' && /text/.test(x.type || '')); txt = t ? t.text : (typeof c[0] === 'string' ? c[0] : ''); }
+    else if (typeof c === 'string') txt = c;
+    txt = String(txt).trim();
+    if (txt && !/^<(system-reminder|system|environment)/i.test(txt)) return txt.slice(0, 90);
+  }
+  return '';
+}
+
+// kind=json-array：单个 json 文件内数组=多会话（MarsCode chat_histories.json）
+function scanJsonArray(store) {
+  const roots = resolvePaths(store.path);
+  const sessions = [];
+  for (const file of roots) {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
+    let arr;
+    try { arr = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { continue; }
+    if (!Array.isArray(arr)) continue;
+    for (const it of arr) {
+      const id = String(it[store.idField || 'id'] || it.chatId || '').slice(0, 60);
+      if (!id) continue;
+      let title = '';
+      const tf = store.titlePath || 'turns.-1.query';
+      try {
+        const segs = tf.split('.');
+        let cur = it;
+        for (const sg of segs) {
+          if (sg === '-1' && Array.isArray(cur)) cur = cur[cur.length - 1];
+          else if (Array.isArray(cur)) cur = cur[Number(sg)];
+          else cur = cur[sg];
+          if (cur == null) break;
+        }
+        title = String(cur || '').replace(/<[^>]+>/g, '').trim().slice(0, 90);
+      } catch (e) {}
+      const ts = Number(it[store.timeField || 'timestamp'] || 0);
+      sessions.push({
+        id, lastMs: ts > 9e12 ? ts : ts * 1000, bytes: 0, files: 0,
+        label: title || id, extra: (store.label || '') + ' · ' + path.basename(file),
+        targets: [file], sharedTarget: true,
+      });
+    }
+  }
+  return { kind: 'json-array', label: store.path, sessions };
+}
+
 function scanStore(store) {
   switch (store.kind) {
     case 'file-sessions': return scanFileSessions(store);
     case 'file-sessions-dir': return scanDirSessions(store);
     case 'vscdb': return scanVscdb(store);
     case 'opencode-db': return scanOpencodeDb(store);
+    case 'json-array': return scanJsonArray(store);
     default: return { kind: store.kind, label: store.path, sessions: [], err: 'unknown kind' };
   }
 }
