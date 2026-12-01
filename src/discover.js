@@ -81,11 +81,14 @@ function probeDir(dir) {
     if (n > 0 && n <= 400) stores.push({ kind: 'vscdb', path: ws.replace(/\\/g, '/'), probeCount: n, probeBytes: bytes, probeLast: maxM });
   }
   // A: jsonl 签名（projects|sessions|chats 根优先，否则整目录浅扫）
+  // 会话名启发：目录名需像会话容器（杀 pnpm-cache 这类元数据 jsonl 假阳）
+  const SESS_NAME_RX = /^(projects?|sessions?|chats?|conversations?|memor\w*|hist\w*|tasks?|rollout\w*|\w*agents?\w*|spaces?|workspaces?|\w*history\w*)$/i;
   let bestRoot = null;
   try {
     for (const sub of listDirs(dir)) {
-      if (/^(logs?|cache|bin|binaries|plugins|extensions|tmp|backup|node_modules|python.*|storage|shell-snapshots)$/i.test(sub)) continue;
+      if (/^(logs?|cache|bin|binaries|plugins|extensions|tmp|backup|node_modules|python.*|storage|shell-snapshots|files|store)$/i.test(sub)) continue;
       const q = path.join(dir, sub);
+      if (!SESS_NAME_RX.test(sub)) continue; // 子目录必须名字像会话容器
       const c = countJsonlDeep(q, 12);
       if (c.n >= 2 && !c.truncated) {
         if (!bestRoot || c.n > bestRoot.n) bestRoot = { n: c.n, bytes: c.bytes, maxM: c.maxM, dir: q, name: sub };
@@ -93,8 +96,10 @@ function probeDir(dir) {
     }
   } catch (e) {}
   if (!bestRoot) {
-    const c = countJsonlDeep(dir, 40);
-    if (c.n >= 2) bestRoot = { n: c.n, bytes: c.bytes, maxM: c.maxM, dir, name: name };
+    if (SESS_NAME_RX.test(path.basename(dir))) {
+      const c = countJsonlDeep(dir, 40);
+      if (c.n >= 2) bestRoot = { n: c.n, bytes: c.bytes, maxM: c.maxM, dir, name: path.basename(dir) };
+    }
   }
   if (bestRoot && bestRoot.n <= MAX_JSONL_SCAN) {
     stores.push({ kind: 'file-sessions', path: bestRoot.dir.replace(/\\/g, '/'), probeCount: bestRoot.n, probeBytes: bestRoot.bytes, probeLast: bestRoot.maxM });

@@ -49,6 +49,10 @@ function buildFixture(root) {
     fs.writeFileSync(path.join(ws, h, 'state.vscdb'), 'x'.repeat(50000));
     fs.writeFileSync(path.join(ws, h, 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/' + h }));
   }
+  // D) 假阳负例：非会话名目录里的 jsonl（pnpm-cache 型）不得被当成会话容器
+  fs.mkdirSync(path.join(H, '.fakecache', 'files'), { recursive: true });
+  fs.writeFileSync(path.join(H, '.fakecache', 'files', 'meta1.jsonl'), '{}\n');
+  fs.writeFileSync(path.join(H, '.fakecache', 'files', 'meta2.jsonl'), '{}\n');
   return { H, proj, dbp, ws };
 }
 
@@ -239,6 +243,7 @@ async function awaitMain() {
       assert.ok(auto.includes('auto:.fakesess'), 'fakesess missing: ' + auto);
       assert.ok(auto.includes('auto:.fakedb'), 'fakedb missing: ' + auto);
       assert.ok(auto.includes('auto:.fakevsc'), 'fakevsc missing: ' + auto);
+      assert.ok(!auto.includes('auto:.fakecache'), 'pnpm 型假阳目录被误报: ' + auto);
     });
     await okAsync('GET / 返回 UI HTML', async () => {
       const r = await fetch(base + '/'); const t = await r.text();

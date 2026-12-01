@@ -28,7 +28,10 @@ function storeInfoOf(app, storeDef) {
 async function run() {
   if (job.type === 'scan') {
     const knownPaths = [];
-    for (const a of REG.apps) for (const s of a.stores) knownPaths.push(s.path);
+    for (const a of REG.apps) for (const s of a.stores) for (const rp of util.resolvePaths(s.path)) knownPaths.push(rp);
+    const normS = x => x.toLowerCase().replace(/[\\/]+/g, '/').replace(/\/+$/, '');
+    const regNorm = knownPaths.map(normS);
+    const storeRegDup = sp => { const n = normS(sp); return regNorm.some(k => n === k || n.startsWith(k + '/') || k.startsWith(n + '/')); };
     const appsOut = [];
     for (const a of REG.apps.concat(EXTRA)) {
       const stores = a.stores.map(s => {
@@ -54,10 +57,12 @@ async function run() {
     }
     let autoHits = [];
     if (!job.skipDiscover) {
-      try { autoHits = discover(knownPaths); } catch (e) { S({ ev: 'progress', phase: 'discover', warn: e.message.slice(0, 120) }); }
+      try { autoHits = discover([]); } catch (e) { S({ ev: 'progress', phase: 'discover', warn: e.message.slice(0, 120) }); }
       for (const a of autoHits) {
         if (appsOut.some(x => x.id === a.id)) continue;
-        const stores = a.stores.map(s => {
+        const fresh = a.stores.filter(s => !storeRegDup(s.path)); // 存储级去重：与注册库同路径的不重复展示
+        if (!fresh.length) continue;
+        const stores = fresh.map(s => {
           if (s.kind === 'file-sessions') s.sidecar = true;
           let info;
           try { info = scanStore(s); } catch (e) { info = { kind: s.kind, label: s.path, sessions: [] }; }
