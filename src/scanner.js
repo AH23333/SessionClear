@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
-const { resolvePaths, expandTemplate, dirStat } = require('./util');
+const { resolvePaths, expandTemplate, dirStat, rootGuard } = require('./util');
 
 // 元数据库里读会话标题（WorkBuddy: sessions.id == jsonl 文件名）
 function loadMetaTitles(store) {
@@ -74,8 +74,11 @@ function scanFileSessions(store) {
   const roots = resolvePaths(store.path);
   const metaTitles = loadMetaTitles(store);
   const sessions = [];
+  let guardErr = '';
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
+    const g = rootGuard(root);
+    if (g) { guardErr = g; continue; }
     const all = listFiles(root, /\.jsonl$/i);
     // 排除 sidecar 目录内的子 jsonl：<parent>/<uuid>.jsonl 存在时，<parent>/<uuid>/** 里的文件属于同一会话
     const isSidecarInner = f => {
@@ -108,10 +111,11 @@ function scanFileSessions(store) {
         label: title || pathLabel,
         extra: title ? pathLabel : '',
         targets: store.sidecar && fs.existsSync(side) ? [f.p, side] : [f.p],
+        scope: root,
       });
     }
   }
-  return { kind: 'file-sessions', label: store.path, sessions };
+  return { kind: 'file-sessions', label: store.path, sessions, err: guardErr || null };
 }
 
 // kind=file-sessions-dir: one session == one subdirectory (mtime of dir tree = last use)
@@ -119,8 +123,11 @@ function scanFileSessions(store) {
 function scanDirSessions(store) {
   const roots = resolvePaths(store.path);
   const sessions = [];
+  let guardErr = '';
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
+    const g = rootGuard(root);
+    if (g) { guardErr = g; continue; }
     if (store.unit === 'file') {
       const rx = new RegExp(store.glob || '\\.(zstd|jsonl|json|db)$', 'i');
       let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { continue; }
@@ -132,6 +139,7 @@ function scanDirSessions(store) {
           id: e.name, lastMs: s.mtimeMs, bytes: s.size, files: 1,
           label: (store.label || '') + ' · ' + e.name.replace(/\.(zstd|jsonl|json|db)$/i, '').slice(0, 70),
           targets: [fp],
+          scope: root,
         });
       }
       continue;
@@ -147,10 +155,11 @@ function scanDirSessions(store) {
         id: e.name, lastMs: d.maxM || fs.statSync(fp).mtimeMs, bytes: d.bytes, files: d.files,
         label: hint || e.name,
         targets: [fp],
+        scope: root,
       });
     }
   }
-  return { kind: 'file-sessions-dir', label: store.path, sessions };
+  return { kind: 'file-sessions-dir', label: store.path, sessions, err: guardErr || null };
 }
 
 // kind=vscdb: workspaceStorage/<hash> dirs —— 只列**确实有聊天数据**的工作区；标题三源提取
@@ -231,8 +240,11 @@ function vscdbTitleHints(fp) {
 function scanVscdb(store) {
   const roots = resolvePaths(store.path);
   const sessions = [];
+  let guardErr = '';
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
+    const g = rootGuard(root);
+    if (g) { guardErr = g; continue; }
     let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { continue; }
     for (const e of ents) {
       if (!e.isDirectory()) continue;
@@ -253,10 +265,11 @@ function scanVscdb(store) {
         label: hints || ws || relLabel,
         targets: [fp],
         extra: ws || '',
+        scope: root,
       });
     }
   }
-  return { kind: 'vscdb', label: store.path, sessions };
+  return { kind: 'vscdb', label: store.path, sessions, err: guardErr || null };
 }
 
 // kind=opencode-db: session table
@@ -366,8 +379,11 @@ function jsonlPeekLine(j) {
 function scanJsonArray(store) {
   const roots = resolvePaths(store.path);
   const sessions = [];
+  let guardErr = '';
   for (const file of roots) {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
+    const g = rootGuard(path.dirname(file));
+    if (g) { guardErr = g; continue; }
     let arr;
     try { arr = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { continue; }
     if (!Array.isArray(arr)) continue;
@@ -392,10 +408,11 @@ function scanJsonArray(store) {
         id, lastMs: ts > 9e12 ? ts : ts * 1000, bytes: 0, files: 0,
         label: title || id, extra: (store.label || '') + ' · ' + path.basename(file),
         targets: [file], sharedTarget: true,
+        scope: path.dirname(file),
       });
     }
   }
-  return { kind: 'json-array', label: store.path, sessions };
+  return { kind: 'json-array', label: store.path, sessions, err: guardErr || null };
 }
 
 function scanStore(store) {

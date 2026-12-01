@@ -75,5 +75,25 @@ function procRunning(names, freshMs) {
 function diskFreeMB(dir) {
   try { const s = fs.statfsSync(dir); return (s.bavail * s.bsize) / 1048576; } catch (e) { return -1; }
 }
+// ---- 危险根黑名单：注册路径被误配成灾难性目标时的最后防线 ----
+// 返回 null=放行；返回字符串=拒绝原因
+function rootGuard(rootPath) {
+  let r;
+  try { r = path.resolve(rootPath); } catch (e) { return 'unresolvable'; }
+  const norm = s => s.toLowerCase().replace(/[\\/]+$/, '').replace(/[\\/]/g, '/');
+  const nr = norm(r);
+  const home = norm(HOME);
+  const segs = nr.split('/').filter(Boolean);
+  if (segs.length <= 1) return '盘根不允许作为枚举根: ' + r;
+  if (nr === home) return '用户主目录顶层禁止整体枚举: ' + r;
+  if (nr.startsWith(home + '/') && nr.split('/').length === home.split('/').length + 1) {
+    const child = segs[segs.length - 1];
+    if (/^(appdata|documents|downloads|desktop|pictures|music|videos|links|favorites|saved games|searches|3d objects|onedrive|onedrivesubmit|source repos|nvm|nodejs|go|rustrover|jetbrains|intelgraphicssettings|contacts)$/.test(child)) return '主目录直接子级（系统/用户资料目录）禁止作为会话根: ' + r;
+  }
+  if (/^(c:\/(users|program files|program files \(x86\)|windows|perflogs|recovery|python[0-9.]*))$/.test(nr)) return '系统级目录禁止作为会话根: ' + r;
+  const leaf = segs[segs.length - 1];
+  if (/^(windows|system32|syswow64|appdata|roaming|locallow|temp|tmp|node_modules|programdata|boot|efi)$/.test(leaf)) return '危险目录名作为根: ' + r;
+  return null;
+}
 
-module.exports = { HOME, expandTemplate, resolvePaths, humanBytes, humanMB, dirStat, fmtDate, procRunning, diskFreeMB };
+module.exports = { HOME, expandTemplate, resolvePaths, humanBytes, humanMB, dirStat, fmtDate, procRunning, diskFreeMB, rootGuard };
