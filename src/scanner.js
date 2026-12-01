@@ -35,6 +35,13 @@ function jsonlPeekTitle(fp) {
       if (!line.trim()) continue;
       let j; try { j = JSON.parse(line); } catch (e) { continue; }
       if (j.type === 'summary' && j.summary) return String(j.summary).trim().slice(0, 90);
+      // Codex rollout：response_item/message/user 文本
+      if (j.type === 'response_item' && j.payload && j.payload.type === 'message' && j.payload.role === 'user') {
+        const c = j.payload.content;
+        const t = Array.isArray(c) ? (c.map(x => x.text || x.input_text || '').filter(Boolean).join(' ')) : String(c || '');
+        const clean = t.replace(/^<(system-reminder|user-instructions)[^>]*>[\s\S]*?<\/\1>\s*/i, '').trim();
+        if (clean && !/AGENTS.md instructions|environment_context/.test(clean.slice(0, 60))) return clean.slice(0, 90);
+      }
       const msg = j.message || j;
       if (msg.role === 'user' || j.role === 'user') {
         const c = (msg.content !== undefined ? msg.content : j.content);
@@ -108,11 +115,27 @@ function scanFileSessions(store) {
 }
 
 // kind=file-sessions-dir: one session == one subdirectory (mtime of dir tree = last use)
+// unit:'file' 时：一个文件=一个会话（如 DeepSeek Harness 的 *.zstd 压缩会话）
 function scanDirSessions(store) {
   const roots = resolvePaths(store.path);
   const sessions = [];
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
+    if (store.unit === 'file') {
+      const rx = new RegExp(store.glob || '\\.(zstd|jsonl|json|db)$', 'i');
+      let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { continue; }
+      for (const e of ents) {
+        if (!e.isFile() || !rx.test(e.name)) continue;
+        const fp = path.join(root, e.name);
+        let s = null; try { s = fs.statSync(fp); } catch (err) { continue; }
+        sessions.push({
+          id: e.name, lastMs: s.mtimeMs, bytes: s.size, files: 1,
+          label: (store.label || '') + ' · ' + e.name.replace(/\.(zstd|jsonl|json|db)$/i, '').slice(0, 70),
+          targets: [fp],
+        });
+      }
+      continue;
+    }
     let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { continue; }
     for (const e of ents) {
       if (!e.isDirectory()) continue;
@@ -129,6 +152,7 @@ function scanDirSessions(store) {
 }
 
 // kind=vscdb: workspaceStorage/<hash> dirs —— 附带从 state.vscdb kv / chatSessions 目录提取会话标题摘要
+const VSC_TITLE_KEYS = ['chat.ChatSessionStore.index', 'interactive.sessions', 'memento/interactive-session'];
 function vscdbTitleHints(fp) {
   const titles = [];
   const dbp = path.join(fp, 'state.vscdb');
@@ -136,22 +160,36 @@ function vscdbTitleHints(fp) {
     let db;
     try {
       db = new DatabaseSync(dbp, { readOnly: true });
-      const row = db.prepare("select value from ItemTable where key='chat.ChatSessionStore.index'").get();
-      if (row) {
-        const j = JSON.parse(String(row.value));
-        const list = (j.sessions || j.entries || []);
-        for (const s of list.slice(-3).reverse()) { const t = String(s.title || s.label || s.header || '').trim(); if (t) titles.push(t.slice(0, 50)); }
+      for (const key of VSC_TITLE_KEYS) {
+        try {
+          const row = db.prepare('select value from ItemTable where key=?').get(key);
+          if (!row || !row.value) continue;
+          const j = JSON.parse(String(row.value));
+          const list = Array.isArray(j) ? j : (j.sessions || j.entries || []);
+          for (const s of list.slice(-3).reverse()) {
+            const t = String(s.title || s.customTitle || s.label || s.header || s.initialPrompt || '').trim();
+            if (t && !titles.includes(t.slice(0, 50))) titles.push(t.slice(0, 50));
+          }
+        } catch (e) { /* kv 结构不同 */ }
+        if (titles.length) break;
       }
-    } catch (e) { /* kv 结构不同 */ } finally { try { db && db.close(); } catch (e2) {} }
+    } catch (e) { /* 非明文 sqlite（如 Trae 加密库场景）*/ } finally { try { db && db.close(); } catch (e2) {} }
   }
   if (!titles.length) {
     const cs = path.join(fp, 'chatSessions');
-    let ents = []; try { ents = fs.readdirSync(cs); } catch (e) {}
-    for (const f of ents.slice(-3)) {
+    let ents = []; try { ents = fs.readdirSync(cs).filter(f => f.endsWith('.json')); } catch (e) {}
+    // 按修改时间取最近 3 条
+    ents = ents.map(f => ({ f, m: (fs.statSync(path.join(cs, f)) || {}).mtimeMs || 0 })).sort((a, b) => b.m - a.m).slice(0, 3);
+    for (const { f } of ents) {
       try {
         const j = JSON.parse(fs.readFileSync(path.join(cs, f), 'utf8'));
-        const t = String(j.title || (j.requests && j.requests[0] && (j.requests[0].messageText || j.requests[0].message)) || '').trim();
-        if (t) titles.push(t.slice(0, 50));
+        let t = String(j.customTitle || j.title || '').trim();
+        if (!t && j.requests && j.requests.length) {
+          const rq = j.requests[j.requests.length - 1];
+          const m = rq.message;
+          t = String((m && typeof m === 'object' ? (m.text || m.messageText || '') : (m || rq.messageText || '')).toString()).trim().replace(/^<[a-z-]+[^>]*>[\s\S]*?<\/[a-z-]+>/i, '');
+        }
+        if (t && !titles.includes(t.slice(0, 50))) titles.push(t.slice(0, 50));
       } catch (e) {}
     }
   }
@@ -175,9 +213,10 @@ function scanVscdb(store) {
         ws = f;
       } catch (err) {}
       const hints = vscdbTitleHints(fp);
+      const relLabel = (() => { try { const r = path.relative(root, fp).replace(/\\/g, '/'); return r || e.name; } catch (err) { return e.name; } })();
       sessions.push({
         id: e.name, lastMs: d.maxM, bytes: d.bytes, files: d.files,
-        label: hints ? hints.slice(0, 90) : (ws || e.name).replace(root + '/', 'ws:').slice(-80),
+        label: hints || relLabel,
         targets: [fp],
         extra: ws || '',
       });

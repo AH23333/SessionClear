@@ -34,6 +34,8 @@ function buildFixture(root) {
   fs.writeFileSync(path.join(proj, 'notes.txt'), 'not a session');
   // qoder 式：jsonl 首行 summary → 标题窥探来源
   fs.writeFileSync(path.join(proj, 'ddd.jsonl'), JSON.stringify({ type: 'summary', summary: '测试标题窥探-重构表达式引擎' }) + '\n' + JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
+  // codex rollout 式：response_item/message/user
+  fs.writeFileSync(path.join(proj, 'eee.jsonl'), JSON.stringify({ timestamp: 1, type: 'session_meta', payload: { id: 'eee' } }) + '\n' + JSON.stringify({ timestamp: 2, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '重构网关限流逻辑验证' }] } }) + '\n');
   // WorkBuddy 式 meta-db：sessions(id,title,custom_title)
   const mdb = path.join(H, '.fakesess', 'meta.db');
   const m = new DatabaseSync(mdb);
@@ -50,6 +52,11 @@ function buildFixture(root) {
   fs.utimesSync(path.join(proj, 'ccc.jsonl'), now, now);
   const dddT = (Date.now() - 90 * DAY) / 1000;
   fs.utimesSync(path.join(proj, 'ddd.jsonl'), dddT, dddT);
+  fs.utimesSync(path.join(proj, 'eee.jsonl'), dddT, dddT);
+  // D2) dsh 式压缩会话（unit:'file'）
+  fs.mkdirSync(path.join(H, '.dshfake', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(H, '.dshfake', 'sessions', 'rollout-001.jsonl.zstd'), 'x'.repeat(900));
+  fs.writeFileSync(path.join(H, '.dshfake', 'sessions', 'rollout-002.jsonl.zstd'), 'x'.repeat(600));
   // B) opencode-db fixture
   fs.mkdirSync(path.join(H, '.fakedb'), { recursive: true });
   const dbp = path.join(H, '.fakedb', 'data.db');
@@ -68,6 +75,18 @@ function buildFixture(root) {
     vdb.prepare('insert into ItemTable values(?,?)').run('chat.ChatSessionStore.index', JSON.stringify({ version: 1, sessions: [{ title: 'Kiro测试会话-登录重构' }, { title: '另一条会话' }] }));
     vdb.close();
     fs.writeFileSync(path.join(ws, 'hash3', 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/hash3' }));
+  }
+  // hash4: chatSessions 目录式（customTitle + requests[].message 兜底）
+  fs.mkdirSync(path.join(ws, 'hash4', 'chatSessions'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'hash4', 'chatSessions', 's1.json'), JSON.stringify({ customTitle: '编辑器快照标题测试', requests: [{ message: 'fallback message text' }] }));
+  fs.writeFileSync(path.join(ws, 'hash4', 'chatSessions', 's2.json'), JSON.stringify({ requests: [{ message: '第二会话首条消息' }] }));
+  // hash5: 旧版 Copilot interactive.sessions kv
+  fs.mkdirSync(path.join(ws, 'hash5'), { recursive: true });
+  {
+    const vdb5 = new DatabaseSync(path.join(ws, 'hash5', 'state.vscdb'));
+    vdb5.exec('create table ItemTable(key text primary key, value blob)');
+    vdb5.prepare('insert into ItemTable values(?,?)').run('interactive.sessions', JSON.stringify([{ title: 'interactive会话标题验证' }]));
+    vdb5.close();
   }
   // D) 假阳负例：非会话名目录里的 jsonl（pnpm-cache 型）不得被当成会话容器
   fs.mkdirSync(path.join(H, '.fakecache', 'files'), { recursive: true });
@@ -115,9 +134,14 @@ const appInfo = { id: 'fakesess' };
 
 console.log('== T1 file-sessions 扫描 ==');
 let info1;
-ok('store 定位+计数=4', () => {
+ok('store 定位+计数=5', () => {
   info1 = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true });
-  assert.strictEqual(info1.sessions.length, 4);
+  assert.strictEqual(info1.sessions.length, 5);
+});
+ok('unit:file 模式（dsh 压缩会话）', () => {
+  const info = scanStore({ kind: 'file-sessions-dir', path: path.join(f1.H, '.dshfake', 'sessions'), unit: 'file', glob: '\\.zstd$' });
+  assert.strictEqual(info.sessions.length, 2);
+  assert.ok(info.sessions.every(s => s.targets.length === 1 && /\.zstd$/.test(s.targets[0])));
 });
 ok('meta-db 标题优先 + jsonl 首行 summary 窥探', () => {
   const withMeta = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true, 'meta-db': f1.mdb });
@@ -127,6 +151,8 @@ ok('meta-db 标题优先 + jsonl 首行 summary 窥探', () => {
   assert.strictEqual(a.label, '整理课程ppt知识要点', a.label);
   assert.strictEqual(b.label, '自定义标题-网关评审', b.label);
   assert.strictEqual(d.label, '测试标题窥探-重构表达式引擎', d.label);
+  const e = withMeta.sessions.find(s => s.id === 'eee');
+  assert.strictEqual(e.label, '重构网关限流逻辑验证', 'codex peek: ' + e.label);
   assert.ok(a.extra.includes('aaa.jsonl'), 'extra 保留路径线索');
 });
 ok('sidecar 目录计入体积', () => {
@@ -138,18 +164,18 @@ ok('notes.txt 不当会话', () => {
 });
 
 console.log('== T2 计划器 ==');
-ok('keep-last 1 → 删 aaa bbb ddd', () => {
+ok('keep-last 1 → 删 aaa bbb ddd eee', () => {
   const p = planSessions(info1.sessions, { keepLast: 1 });
   assert.strictEqual(p.keep.length, 1); assert.strictEqual(p.keep[0].id, 'ccc');
-  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'bbb', 'ddd']);
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'bbb', 'ddd', 'eee']);
 });
-ok('keep-days 70 → 删 aaa ddd', () => {
+ok('keep-days 70 → 删 aaa ddd eee', () => {
   const p = planSessions(info1.sessions, { keepDays: 70 });
-  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd']);
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd', 'eee']);
 });
 ok('before 明确日期', () => {
   const p = planSessions(info1.sessions, { before: new Date(Date.now() - 70 * DAY).toISOString().slice(0, 10) });
-  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd']);
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa', 'ddd', 'eee']);
 });
 
 console.log('== T3 opencode-db 扫描 ==');
@@ -167,7 +193,7 @@ const bk = path.join(F1, 'backup');
 ok('删目标文件与 sidecar，保新，留备份', () => {
   const drop = info1.sessions.filter(s => s.id !== 'ccc');
   const r = cleanFiles(appInfo, {}, drop, true, bk);
-  assert.strictEqual(r.items, 4); // aaa.jsonl + aaa sidecar + bbb.jsonl + ddd.jsonl
+  assert.strictEqual(r.items, 5); // aaa.jsonl + aaa sidecar + bbb + ddd + eee
   assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa.jsonl')), 'aaa.jsonl 应删');
   assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa')), 'sidecar 应删');
   assert.ok(!fs.existsSync(path.join(f1.proj, 'bbb.jsonl')), 'bbb.jsonl 应删');
@@ -213,13 +239,18 @@ ok('空间不足 → 只删不压并提示', () => {
 });
 
 console.log('== T7 vscdb 与 glob ==');
-ok('workspaceStorage 枚举 + kv 会话标题摘要', () => {
+ok('workspaceStorage 枚举 + 三种标题源', () => {
   const info3x = scanStore({ kind: 'vscdb', path: f1.ws });
-  assert.strictEqual(info3x.sessions.length, 3);
+  assert.strictEqual(info3x.sessions.length, 5);
   const h3 = info3x.sessions.find(s => s.id === 'hash3');
-  assert.ok(h3.label.includes('Kiro测试会话'), 'hash3 label=' + h3.label);
+  assert.ok(h3.label.includes('Kiro测试会话'), 'hash3 kv: ' + h3.label);
+  const h4 = info3x.sessions.find(s => s.id === 'hash4');
+  assert.ok(h4.label.includes('编辑器快照标题测试'), 'hash4 chatSessions customTitle: ' + h4.label);
+  const h5 = info3x.sessions.find(s => s.id === 'hash5');
+  assert.ok(h5.label.includes('interactive会话标题验证'), 'hash5 interactive.sessions: ' + h5.label);
   const h1 = info3x.sessions.find(s => s.id === 'hash1');
-  assert.ok(h1.label.includes('demo'), h1.label);
+  assert.ok(h1.extra.includes('demo'), 'hash1 extra 工作区路径: ' + h1.extra);
+  assert.strictEqual(h1.label, 'hash1');
 });
 ok('通配路径解析（单层 * 段）', () => {
   fs.mkdirSync(path.join(F1, 'wild', 'one'), { recursive: true });
@@ -279,7 +310,7 @@ async function awaitMain() {
       const r = await fetch(base + '/'); const t = await r.text();
       assert.strictEqual(r.status, 200); assert.ok(t.includes('焚 毁 单'), 'page marker');
     });
-    await okAsync('sessions job：fakesess=4 条', async () => {
+    await okAsync('sessions job：fakesess=5 条', async () => {
       const body = await overviewReady();
       const app = body.apps.find(a => a.id === 'auto:.fakesess');
       const idx = app.stores.findIndex(s => s.kind === 'file-sessions');
@@ -287,7 +318,7 @@ async function awaitMain() {
       for (let k = 0; k < 60; k++) { res = await jget('/api/sessions?app=' + encodeURIComponent(app.id) + '&store=' + idx); if (res.code === 200) break; await new Promise(x => setTimeout(x, 500)); }
       const j = await poll(res.body.jobId);
       assert.strictEqual(j.state, 'done');
-      assert.strictEqual(j.result.items.length, 4, JSON.stringify(j.result.items.map(x => x.id)));
+      assert.strictEqual(j.result.items.length, 5, JSON.stringify(j.result.items.map(x => x.id)));
     });
     await okAsync('缺 confirm token → 400', async () => {
       const body = await overviewReady();
