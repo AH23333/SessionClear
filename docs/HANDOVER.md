@@ -22,14 +22,16 @@
 | **附属数据语义化**（store label + aux 标记 + UI 虚线 chip + 非会话横幅 + 空占位目录过滤 + sharedTarget 整文件删除警告） | ✅ | History/traces/artifacts/memory/snapshot 均标 AUX，不再冒充会话 |
 | server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
 | web UI | ✅ | 浏览器实测 |
-| 测试基线 | **26/26** | `npm test`（本轮全绿） |
+| **删除安全专项审计**（rootGuard 危险根黑名单 / scope 逃逸校验 / WAL 备份 fail-closed / 进程实时复查 / 注入面盘点） | ✅ | PITFALLS E1-E5 + 测试 T9 四断言 |
+| 测试基线 | **30/30** | `npm test`（含 4 项护栏断言） |
+| GitHub | ✅ | https://github.com/AH23333/SessionClear main 分支 |
 
 提交历史（`git log --oneline` 现读为准，共 19+）：骨架→CLI→发现器→worker+server→UI→修复批→标题一轮→注册表 35 款→vscdb 过滤/dsh/marscode 二轮。
 
 ## 2. 下一步（按序）
 
 1. **真实删除首战**（等用户拍板）：建议先 `plan --app devco --keep-days 14` 预览 → 用户确认 → 关闭 DevEco 后 `clean --yes --backup`。VACUUM 26GB 预计数分钟且需 ~28GB 空闲（当前 C 盘 14.4GB **不够**！见 PITFALLS A7——先清别的或只删不压，VACUUM 待空间富余再做）。
-2. roadmap（调研所得，见 PITFALLS D 节）：字段级瘦身（cc-clean 式）、删除前导出、备份区 7 天自动老化清理、定时扫描。
+2. roadmap（调研所得，见 PITFALLS F 节）：字段级瘦身（cc-clean 式）、删除前导出、备份区 7 天自动老化清理、定时扫描。
 3. 已知小瑕疵未修：overview 缓存里注册的 0 会话应用仍占位（前端已隐藏）；`sessions job` 对 workbuddy `workspace/sessions` 未建模（B3）。
 
 ## 3. 关键设计决定（别推翻）

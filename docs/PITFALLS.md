@@ -54,7 +54,17 @@
 - **C11 层级结构用通配展开而不是加深枚举**：dsh 是 `sessions/<工作区>/<会话uuid>/`、marscode 是 `chat/<uid>/*.json`——两层结构若让 dir 适配器加深递归会把工作区当成会话；正确姿势=注册路径写单层 `*`（`{HOME}/.dsh/sessions/*`），resolvePaths 展开后每根仍按一层枚举。
 - **C12 空占位目录不算会话**：`sessions/v1` 这类版本壳目录 files=0，dir 枚举须过滤否则 UI 出无意义条目。
 
-## D. 同类项目调研（2026-12-01，指导取舍）
+## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
+
+穷举生产代码全部写/删原语（`rmSync/cpSync/copyFileSync/delete from`）后的发现与加固：
+
+- **E1 注册表单点故障**：apps.json 若被误配成 HOME/AppData/盘根，`file-sessions-dir` 会把其下所有子目录当会话递归删——灾难。**处置**：`util.rootGuard` 危险根黑名单（盘根/HOME 顶层/主目录直接子级/系统目录名/leaf 名），五个适配器入口全部接线；测试 T9 断言"误配不生效"。
+- **E2 备份假安全感**：原实现 WAL >4GB 时**静默跳过**——只拷主文件的备份在 WAL 未 checkpoint 时根本不可恢复。**处置**：fail-closed——WAL >10MB 直接拒绝执行（提示先关应用）；备份前查目标盘空闲，不足即拒绝。
+- **E3 运行态陈旧**：worker delete 分支原用 overview 缓存的 `app.running` 判断——扫描后应用才启动就漏网。**处置**：删除瞬间 `procRunning(exe, 0)` 实时复查（CLI 同步对齐，文件型存储也纳入守卫）。
+- **E4 目标逃逸**：纵深防御——cleanFiles 删除前校验每个 target `path.resolve` 后仍在该会话 `scope`（注册根）之内，越界 `SCOPE-REJECTED` 跳过不删（scanner 各适配器为每条会话注入 scope）。
+- **E5 注入面盘点（结论=干净）**：所有 DELETE/参数走 `?` 占位符；表名来自 `pragma table_info` 枚举非用户输入；UI 传入的 ids 在 worker 内先与实扫会话求交集，伪造 id 无匹配即 no-op；唯一递归删除原语 `rmTarget` 被 E1-E4 四层闸住。
+
+## F. 同类项目调研（2026-12-01，指导取舍）
 
 - **cc-clean**（moonrailgun）：会话**字段级无损瘦身**（内嵌 base64 图片、命令输出、冗余快照，16 项清理，不破坏 resume）。与本项目"整会话删除"互补，列入 roadmap 高级功能。
 - **chc / Claude History Cleaner**：LAST ACTIVE 列、**5 分钟内活跃会话删除警告**、空会话自动检测、按项目分组——前两者已吸收进本 UI（⚡ 标记+焚毁单警示、「空会话」快选）。

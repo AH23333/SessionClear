@@ -1,71 +1,115 @@
 # SessionClear
 
-AI agent 编码工具的**会话数据清理工具**——零第三方依赖，Node ≥ 23（内置 `node:sqlite`）。
+**AI 编码助手会话数据清理工具** —— 自动识别本机 agent 软件，账本式查看每个会话，安全焚毁过期数据。
 
-**双入口**：Web UI（档案柜 × 焚毁台）+ CLI。设计正本见 `docs/PRODUCT.md`，坑清单见 `docs/PITFALLS.md`，接手状态见 `docs/HANDOVER.md`。
+零第三方依赖 · Node ≥ 23（内置 `node:sqlite`）· Windows 实测（Linux/macOS 路径规则已兼容，未实机验证）
 
-## UI 快速开始
+本项目**涉及不可逆的文件删除**，因此安全模型是第一设计目标，见下方[安全模型](#-安全模型七层纵深防御)。
+
+---
+
+## ✨ 特性
+
+- 🔍 **自动识别 35+ 主流 agent 软件**：注册表语义（apps.json）+ 通用签名发现器双轨，装了就能发现，没注册也能识别
+- 📚 **会话可读化**：标题四路提取（元数据库 / jsonl 摘要行 / 事件库首条用户消息 / vscdb 会话索引），拒绝只给你看哈希
+- 🗄️ **五种存储形态统一建模**：文件会话、事件溯源 SQLite、VSCode 工作区缓存、目录会话、json 数组
+- 🖥️ **Web UI**（档案柜 × 焚毁台）+ **CLI** 双入口
+- 🛡️ **七层纵深防御**（见下）
+- 🧪 **30 项 fixture 深度测试**，不碰真实数据即可全链路验证
+
+## 🚀 快速开始
 
 ```powershell
-npm start            # → http://127.0.0.1:53129
-# 沙盒/非常规 home 环境先设：$env:SESSIONCLEAR_HOME='C:\Users\<你>'
+git clone https://github.com/AH23333/SessionClear.git
+cd SessionClear
+
+# Web UI
+npm start                    # → http://127.0.0.1:53129
+
+# CLI
+node bin/sessionclear.js scan                       # 全景扫描
+node bin/sessionclear.js list --app devco           # 会话明细
+node bin/sessionclear.js plan --app devco --keep-days 14   # 预览保留计划
+node bin/sessionclear.js clean --app devco --keep-days 14 --yes --backup   # 执行
+
+# 测试（沙盒 fixture，安全）
+npm test
 ```
 
-- **自动识别**本机 agent 软件：注册表 `apps.json`（已知语义）+ 通用签名发现器（jsonl / opencode-db / vscdb 三形态）双轨，显示每款软件的会话数、占用、时间跨度
-- 点开卷宗查看会话明细：**标题可读化**（元数据库 title / jsonl 首行 summary / 事件库首条用户消息 / vscdb 会话索引四路提取），搜索 + 快选（>30/60/90 天、空会话、全选）
-- 多勾选 → 「开具焚毁单」→ 抄写 `DELETE` 双重确认 → 可选先备份到 `backups/`
-- **护栏**：运行中的应用拒写其库；5 分钟内活跃会话 ⚡ 警告；工具自身（Loomy `selfProtect`）需 `--force`；VACUUM 前查磁盘空间，不足则"只删不压"
-- opencode 事件溯源大库（如 DevEco 26GB，大头在 `event` 表）删除走 SQL 三路级联 + VACUUM 真收缩
+非默认用户目录 / 沙盒环境：`--home <路径>` 或环境变量 `SESSIONCLEAR_HOME`；测试缓存隔离用 `SESSIONCLEAR_CACHE`。
 
-## CLI
+## 🛡️ 安全模型：七层纵深防御
 
-```bash
-node bin/sessionclear.js scan  --home C:\Users\you     # 全景
-node bin/sessionclear.js list  --app devco             # 明细
-node bin/sessionclear.js plan  --app devco --keep-days 14
-node bin/sessionclear.js clean --app devco --keep-days 14 --yes --backup
-```
+| # | 防线 | 机制 |
+|---|---|---|
+| 1 | **默认只读** | `scan`/`list`/`plan` 与 UI 浏览永不写盘；执行必须 CLI `--yes` 或 UI 焚毁单**抄写 `DELETE`** 双重确认 |
+| 2 | **注册路径白名单** | 删除只发生在 `apps.json` 注册或发现器签名的路径内；UI 的 id 提交后端后仍会重新扫描过滤，**任意伪造 id 不生效** |
+| 3 | **危险根黑名单（rootGuard）** | 注册表被误配成盘根 / 用户主目录顶层 / `AppData` / `Windows` 等灾难性目标时，枚举直接拒绝（有测试断言） |
+| 4 | **scope 逃逸校验** | 每个删除目标必须解析到该会话登记的根之内（`SCOPE-REJECTED` 拒绝越界删除，防符号链接/篡改） |
+| 5 | **进程守卫（实时复查）** | 删除瞬间重查目标应用进程（不用缓存快照）：运行中 → 拒绝写其 SQLite（SQLite 文件锁 + `busy_timeout` 兜底）；工具自身库 `selfProtect` 需显式 `--force` |
+| 6 | **备份 fail-closed** | `--backup` 时 WAL 有 >10MB 未合并写入 → **拒绝执行**（避免不完整备份假安全感）；备份前查磁盘空间，不足即拒绝 |
+| 7 | **VACUUM 空间闸** | 压实前要求目标盘空闲 ≥ 库大小×1.08+300MB，不满足则"只删不压"并明示（绝不写爆磁盘） |
 
-保留条件：`--keep-last N` / `--keep-days N` / `--before YYYY-MM-DD`（可叠加）。
-不带 `--yes` 永远只是预览。
+另有：5 分钟内活跃会话 ⚡ 焚毁单警告 · json-array 型"删一条=删整文件"的 `sharedTarget` 显式警告 · 云端同步型软件（豆包/Trae）UI 明示"本地删≠云端删" · 备份保留在 `backups/` 可人工找回 · 全程本地运行不联网。
 
-## 注册新软件
+## 🗂️ 存储模型（盘上逆向实测）
 
-往 `apps.json` 的 `apps[]` 加条目即可：
+| kind | 特征 | 实例 | 删除语义 |
+|---|---|---|---|
+| `file-sessions` | `<uuid>.jsonl` + 同名 sidecar 目录 | Qoder、WorkBuddy、Claude Code、Codex | 文件+目录成对删；可级联元数据库行 |
+| `opencode-db` | SQLite `session/message/part/event…` 事件溯源 | DevEco Code、Loomy、ZCode、OpenCode | SQL 级联删（event 三路先行）+ VACUUM |
+| `vscdb` | VSCode 式 `workspaceStorage/<hash>` | Trae、Cursor、VS Code、Kiro、codearts | 按工作区整删，**仅列有聊天证据的工作区** |
+| `file-sessions-dir` | 每目录/文件=一个会话 | DSH(zstd)、Copilot CLI、Cline tasks | 按目录/文件删 |
+| `json-array` | 单个 json 内数组=多会话 | MarsCode chat_histories | 显示按会话、删除粒度=整文件（强警告） |
+
+## 📦 已适配软件
+
+**中国生态**：Qoder · WorkBuddy/CodeBuddy · Trae CN/SOLO · ZCode · DevEco Code · Loomy · 豆包 · MarsCode(京东) · FitCode(飞书) · JiuwenSwarm(华为) · CodeArts Doer/Agent(华为) · AutoClaw · DeepSeek Harness(dsh) · Kimi CLI · Qwen Code · iFlow
+**国际主流**：Claude Code · Codex CLI · GitHub Copilot(CLI/VS Code) · Gemini CLI · Cursor(+CLI) · Windsurf · Cline · Roo Code · Kilo Code · Continue · Goose · OpenCode · Zed · Kiro(AWS) · Pi
+**未注册的新 agent**：通用签名发现器自动兜底（以 AUTO 标显示）。
+
+## 🔧 注册新软件
+
+往 `apps.json` 的 `apps[]` 加条目：
 
 ```json
 {
   "id": "mytool", "name": "MyTool", "exe": ["MyTool.exe"],
   "stores": [
-    { "kind": "file-sessions", "path": "{HOME}/.mytool/projects", "sidecar": true, "meta-db": "{HOME}/.mytool/app.db" },
-    { "kind": "opencode-db", "path": "{HOME}/.mytool/db/db.sqlite", "vacuum": true }
+    { "kind": "file-sessions", "path": "{HOME}/.mytool/projects", "sidecar": true, "meta-db": "{HOME}/.mytool/app.db", "label": "会话正文" },
+    { "kind": "opencode-db", "path": "{HOME}/.mytool/db.sqlite", "vacuum": true, "label": "事件溯源会话库" },
+    { "kind": "file-sessions-dir", "path": "{HOME}/.mytool/logs", "label": "日志", "aux": true }
   ]
 }
 ```
 
-`path` 支持 `{HOME}` 与单层 `*` 通配；未注册的新 agent 也会被发现器以 `AUTO` 标出现。
+- `path` 支持 `{HOME}` 与单层 `*` 通配
+- `aux: true` = 附属数据（日志/快照/缓存），UI 灰标 + 非会话横幅
+- `selfProtect: true` = 工具自身活动库，非 `--force` 拒动
+- 根路径会过 `rootGuard` 黑名单，误配灾难路径不会造成事故
 
-## 测试
+## 🧪 测试
 
 ```bash
-npm test   # 23 项断言：4 适配器 + 计划器 + 守卫 + VACUUM 空间闸 + server e2e（fixture 全隔离，不碰真实数据）
+npm test   # 30 项：五类适配器 × 标题四路 × 计划器 × 级联删除 × VACUUM 空间闸 × rootGuard/scope逃逸/WAL fail-closed × server e2e
 ```
 
-## 文件结构
+全部在 `os.tmpdir()` fixture 内运行，**不触碰真实用户数据**。
 
-```
-SessionClear/
-├─ apps.json              # 应用注册表（本机实测落点）
-├─ bin/sessionclear.js    # CLI 入口
-├─ src/                   # util/scanner/cleaner/discover/job-worker/cli
-├─ server/server.js       # 零依赖 HTTP + 任务队列（重活走子进程 worker）
-├─ web/                   # 档案柜 UI（index/style/app 三件套）
-├─ tests/run.js           # fixture 深度测试
-└─ docs/                  # PRODUCT / PITFALLS / HANDOVER
-```
+## ⚠️ 已知边界与免责
 
-## 边界说明
+- Trae/豆包等云端型：聊天正文在云端，本地只有工作区缓存与索引；本工具**不管理云端记录**，UI 已明示
+- Trae 的 `ai-agent/database.db` 为加密库，无法读取（该路标题降级为工作区路径）
+- vscdb 无法单会话删除（kv/云端粒度），整工作区删除
+- WorkBuddy `workspace/sessions`（kv 碎片）未建模为会话
+- 使用本工具删除数据前请自行确认内容，**误删的会话数据除勾选备份外不可恢复**；本项目按 MIT 提供，无担保
 
-- 豆包等云端型：本地只是缓存，删本地 ≠ 删云端（UI 已标注）
-- Trae/Cursor 系 vscdb：会话细粒度在 kv/云端，按**工作区目录**整体删
-- WorkBuddy `workspace/sessions`（2.4 万小文件 kv）暂未建模为可删会话单元
+## 📖 文档
+
+- `docs/PRODUCT.md` —— 架构与接口设计正本（含 Mermaid 图）
+- `docs/PITFALLS.md` —— 30+ 条真实踩坑（环境类/存储语义类/工程类/竞品调研）
+- `docs/HANDOVER.md` —— 项目状态与接手指南
+
+## 📄 License
+
+MIT

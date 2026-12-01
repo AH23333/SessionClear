@@ -82,7 +82,7 @@ flowchart LR
 | vscdb | kv 三源轮询：`chat.ChatSessionStore.index` / `interactive.sessions` / `memento/interactive-session` | `chatSessions/*.json`（customTitle→末条 request message）→ **解码后的工作区路径** |
 | file-sessions-dir | —（目录名即语义；unit:'file' 时文件名+store 语义前缀） | 目录名 |
 
-## 6. 同类项目对照（详见 PITFALLS D 节）
+## 6. 同类项目对照（详见 PITFALLS F 节）
 
 cc-clean（字段瘦身）/ chc（活跃警告已吸收）/ ai-data-extractor（导出）/ Skiff（重壳）。
 **差异化**：零依赖、四类存储统一建模、中文生态 agent 覆盖（WorkBuddy/ZCode/CodeArts/DevEco/OpenCode 独立版）、删除三重护栏（dry 默认 + 抄写 DELETE + 进程/selfProtect 闸）。
