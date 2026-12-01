@@ -7,11 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const { HOME, procRunning } = require('./util');
 
-const SKIP_NAMES = /^(windows|Microsoft|Packages|Temp|pub|cache|crashdumps|iacovers|connected devices storage|temp.*|systemappdata|known.caches|comms|iconcache|INetCache|ConnectedStoreDevices|shell|solpart|speech|appdata|locallow|node_modules|python.*|npm-cache|pnpm.*|NuGet|dotnet|jetbrains|\..+)$/i;
+const SKIP_NAMES = /^(windows|Microsoft|Packages|Temp|Pub|Cache|CrashDumps|IAOverlay|Connected Devices Storage|SystemAppData|Known.Caches|Comms|IconCacheUser|INetCache|Shell|SolPart|Speech|AppData|Low|internet explorer|Quick( |)Launch|Recent|SendTo|Start Menu|Templates|Video|node_modules|Python\d.*|pip|npm-cache|pnpm(-store|-cache|-state)?|NuGet|JetBrains|dotnet|D3DSP|NVIDIA|Dolby Desktop|Steam(PinnedGames)?|TencentMeeting?|Unity(Hub|Editor)?|ProgramData-|Microsoft Help)$/i;
+// 敏感/无会话意义目录（dot 目录不能全排——agent 正身都在 dot 目录）
+const SKIP_DOT = /^(\.ssh|\.aws|\.azure|\.gnupg|\.net|\.dws|\.matplotlib|\.nuget|\.dotnet|\.gradle|\.m2|\.rustup|\.cargo|\.venv[\w.-]*|\.virtualenv[\w.-]*|\.bun|\.sbt|\.ivy2?)$/i;
 const DB_NAME_RX = /\.(db|sqlite|sqlite3)$/i;
-const SESSIONISH = /(projects|sessions|chats|conversations|history|tasks|memories|spaces?|workspace)/i;
 const MAX_JSONL_SCAN = 3000;   // 每候选目录 jsonl 采样上限
-const MAX_JSONL_BYTES = 260;
+const BUDGET = 150000;         // 每个候选目录的条目访问预算
 
 function listDirs(d) {
   let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return []; }
@@ -19,9 +20,9 @@ function listDirs(d) {
 }
 
 function countJsonlDeep(dir, cap) {
-  let n = 0, bytes = 0, maxM = 0, truncated = false;
+  let n = 0, bytes = 0, maxM = 0, truncated = false, visits = 0;
   (function walk(d) {
-    if (n >= cap) { truncated = true; return; }
+    if (n >= cap || visits++ > BUDGET) { truncated = true; return; }
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
     for (const e of ents) {
       const fp = path.join(d, e.name);
@@ -52,9 +53,9 @@ function tryOpencodeDb(fp) {
 }
 
 function findDbs(dir, cap, depth) {
-  const out = [];
+  const out = []; let visits = 0;
   (function walk(d, dep) {
-    if (dep > depth || out.length >= cap) return;
+    if (dep > depth || out.length >= cap || visits++ > BUDGET) return;
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
     for (const e of ents) {
       const fp = path.join(d, e.name);
@@ -132,7 +133,7 @@ function discover(knownPaths) {
     let dirs = [];
     try { dirs = listDirs(rp); } catch (e) { continue; }
     for (const d of dirs) {
-      if (SKIP_NAMES.test(d)) continue;
+      if (SKIP_NAMES.test(d) || SKIP_DOT.test(d)) continue;
       const full = path.join(rp, d);
       const nf = norm(full);
       if (seen.has(nf)) continue;

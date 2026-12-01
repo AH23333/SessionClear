@@ -114,21 +114,7 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
       const ph = chunk.map(() => '?').join(',');
       db.exec('BEGIN IMMEDIATE');
       try {
-        for (const t of tables) {
-          if (t.tb === 'session') continue;
-          if (t.bySession) {
-            const r = db.prepare('delete from "' + t.tb + '" where session_id in (' + ph + ')').run(...chunk);
-            res.rows[t.tb] = (res.rows[t.tb] || 0) + (r.changes || 0);
-            if (t.tb === 'part') {
-              const r2 = db.prepare('delete from part where message_id in (select id from message where session_id in (' + ph + '))').run(...chunk);
-              res.rows.part = (res.rows.part || 0) + (r2.changes || 0);
-            }
-          } else {
-            const r = db.prepare('delete from "' + t.tb + '" where message_id in (select id from message where session_id in (' + ph + '))').run(...chunk);
-            res.rows[t.tb] = (res.rows[t.tb] || 0) + (r.changes || 0);
-          }
-        }
-        if (evBy) { // event 先于 message 删（aggregate 指向会话或消息）
+        if (evBy) { // event 必须先于 part/message 删（其子查询依赖正文行在场）
           try {
             const q1 = 'delete from event where ' + evBy + ' in (' + ph + ')';
             const r1 = db.prepare(q1).run(...chunk);
@@ -139,12 +125,25 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
             res.rows.event = (res.rows.event || 0) + r1.changes + r2.changes + r3.changes;
           } catch (e) { res.eventErr = e.message.slice(0, 120); }
         }
-        if (has('event_sequence') && evBy) {
+        if (has('event_sequence')) {
           try {
             const ec = db.prepare('pragma table_info(event_sequence)').all().map(c => c.name);
             const ek = ec.includes('aggregate_id') ? 'aggregate_id' : ec.includes('session_id') ? 'session_id' : null;
             if (ek) db.prepare('delete from event_sequence where ' + ek + ' in (' + ph + ') or ' + ek + ' in (select id from message where session_id in (' + ph + '))').run(...chunk);
           } catch (e) {}
+        }
+        for (const t of tables) {
+          if (t.tb === 'session') continue;
+          if (t.bySession) {
+            const r = db.prepare('delete from "' + t.tb + '" where session_id in (' + ph + ')').run(...chunk);
+            res.rows[t.tb] = (res.rows[t.tb] || 0) + (r.changes || 0);
+            if (t.tb === 'part') {
+              try { const r2 = db.prepare('delete from part where message_id in (select id from message where session_id in (' + ph + '))').run(...chunk); res.rows.part = (res.rows.part || 0) + (r2.changes || 0); } catch (e) { /* 该库 part 无 message_id 列：by-session 删除已覆盖 */ }
+            }
+          } else {
+            const r = db.prepare('delete from "' + t.tb + '" where message_id in (select id from message where session_id in (' + ph + '))').run(...chunk);
+            res.rows[t.tb] = (res.rows[t.tb] || 0) + (r.changes || 0);
+          }
         }
         // message / session 本体
         if (has('message')) { const r = db.prepare('delete from message where session_id in (' + ph + ')').run(...chunk); res.rows.message = (res.rows.message || 0) + r.changes; }
