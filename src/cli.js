@@ -118,10 +118,14 @@ function cmdClean(apps, opt) {
   const done = [];
   for (const p of plans) {
     if (!p.drop.length) continue;
+    // 纵深防御：删除瞬间实时复查进程（与 worker 同口径）
+    if (p.app.exe && p.app.exe.length && procRunning(p.app.exe, 0) && !opt.force) {
+      console.log('!! 跳过 ' + p.app.name + '：进程实时检测运行中（' + p.app.exe.join(',') + '）。请关闭后再来，或 --force 强行');
+      continue;
+    }
     // safety: opencode-db 需要目标应用未运行 + selfProtect 需 --force
     if (p.info.kind === 'opencode-db') {
       if (p.store.selfProtect && !opt.force) { console.log('!! 跳过 ' + p.app.name + ' 的库：selfProtect（当前正在被使用的应用）。需要请加 --force'); continue; }
-      if (p.app.exe && p.app.exe.length && procRunning(p.app.exe) && !opt.force) { console.log('!! 跳过 ' + p.app.name + '：进程运行中（' + p.app.exe.join(',') + '），写库有损坏风险。请关闭后再来，或 --force 强行'); continue; }
       const r = cleanOpencodeDb(p.info, p.drop, true, backupDir);
       const freed = r.freed || 0;
       done.push([p.app.id + '/' + p.info.kind, p.drop.length, freed, r.vacuumed ? 'VACUUM' : '']);

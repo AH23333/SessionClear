@@ -33,9 +33,16 @@ function cleanFiles(appInfo, storeInfo, drop, apply, backupDir, cb) {
   let freed = 0, items = 0, skipped = [];
   const total = drop.reduce((x, s) => x + s.targets.length, 0);
   let doneNow = 0;
+  // 纵深防御①：删除目标必须解析到该会话的注册 scope 内，否则拒绝
+  const normCmp = s => s.toLowerCase().replace(/[\\/]/g, '/').replace(/\/+$/, '');
+  const inside = (t, base) => {
+    const rt = normCmp(path.resolve(t)), rb = normCmp(path.resolve(base));
+    return rt === rb || rt.startsWith(rb + '/');
+  };
   for (const s of drop) {
     for (const t of s.targets) {
       try {
+        if (s.scope && !inside(t, s.scope)) { skipped.push('SCOPE-REJECTED(outside registered root): ' + t); continue; }
         if (!fs.existsSync(t)) { doneNow++; continue; }
         if (apply && backupDir) {
           cb && cb({ phase: 'backup', label: path.basename(t), done: doneNow, total });
@@ -80,11 +87,17 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
   if (!apply) return res;
   if (backupDir) {
     cb && cb({ phase: 'backup', bytes: res.before });
-    // db + wal 一起快照，避免只拷主文件丢最近写入
+    // 纵深防御②：备份完整性 fail-closed——WAL 有未合并写入且过大时，仅拷主文件无法恢复，拒绝执行
+    const wal = p + '-wal';
+    const walSize = fs.existsSync(wal) ? fs.statSync(wal).size : 0;
+    if (walSize > 10 * 1048576) throw new Error('WAL 有 ' + Math.round(walSize / 1048576) + 'MB 未落盘写入——备份不完整，拒绝执行。请先关闭该应用（让 SQLite 完成 checkpoint）再重试');
+    const { diskFreeMB } = require('./util');
+    const needMB = (res.before + walSize) / 1048576 + 50;
+    const free = diskFreeMB(backupDir);
+    if (free !== -1 && free < needMB) throw new Error('备份空间不足：需 ' + Math.round(needMB) + 'MB，剩 ' + Math.round(free) + 'MB。去掉 --backup 或清理磁盘后重试');
     for (const ext of ['', '-wal', '-shm']) {
       const src = p + ext;
-      if (!fs.existsSync(src)) continue;
-      if (fs.statSync(src).size > 4 * 1073741824 && ext !== '') continue; // 巨型 wal 跳过
+      if (!fs.existsSync(src) || fs.statSync(src).size === 0) continue;
       const dst = path.join(backupDir, path.basename(src) + '.' + Date.now() + '.bak');
       fs.copyFileSync(src, dst);
       res.backup = dst;

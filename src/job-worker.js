@@ -97,7 +97,9 @@ async function run() {
   } else if (job.type === 'delete') {
     const app = job.app;
     const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
-    if (app.running && !job.force) throw new Error('进程运行中: ' + (app.exe || []).join(','));
+    // 纵深防御③：删除瞬间实时复查进程（不用 overview 缓存快照）
+    const liveNow = (app.exe || []).length && util.procRunning(app.exe, 0);
+    if (liveNow && !job.force) throw new Error('进程实时检测运行中: ' + app.exe.join(','));
     if (storeDef.selfProtect && !job.force) throw new Error('selfProtect 存储需 --force');
     const info = storeInfoOf(app, storeDef);
     const idset = new Set(job.ids);
