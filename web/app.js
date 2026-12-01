@@ -38,9 +38,11 @@ const S = { apps: [], maxBytes: 1, app: null, store: 0, sessions: [], picked: ne
 // ---- rail ----
 function renderRail() {
   const box = $('#app-list'); box.innerHTML = '';
-  $('#rail-count').textContent = '(' + S.apps.length + ')';
-  S.maxBytes = Math.max(1, ...S.apps.map(a => Math.max(a.totalBytes, ...a.stores.map(s => s.dbBytes || 0))));
-  for (const a of S.apps) {
+  const withData = S.apps.filter(a => a.stores.some(s => s.sessions > 0 || s.dbBytes > 1e6));
+  const gone = S.apps.length - withData.length;
+  $('#rail-count').textContent = '(' + withData.length + (gone ? ' +' + gone + ' 空' : '') + ')';
+  S.maxBytes = Math.max(1, ...withData.map(a => Math.max(a.totalBytes, ...a.stores.map(s => s.dbBytes || 0))));
+  for (const a of withData) {
     const card = document.createElement('div');
     card.className = 'app-card' + (a.locked ? ' locked' : '');
     const sum = Math.max(a.totalBytes, a.stores.reduce((x, s) => x + (s.dbBytes || s.bytes), 0));
@@ -60,7 +62,7 @@ function renderRail() {
     a._card = card;
     box.appendChild(card);
   }
-  const st = { apps: S.apps.length, sessions: S.apps.reduce((x, a) => x + a.stores.reduce((y, s) => y + s.sessions, 0), 0), size: S.apps.reduce((x, a) => x + Math.max(a.totalBytes, a.stores.reduce((y, s) => y + (s.dbBytes || s.bytes), 0)), 0) };
+  const st = { apps: withData.length, sessions: withData.reduce((x, a) => x + a.stores.reduce((y, s) => y + s.sessions, 0), 0), size: withData.reduce((x, a) => x + Math.max(a.totalBytes, a.stores.reduce((y, s) => y + (s.dbBytes || s.bytes), 0)), 0) };
   $('#st-apps').textContent = st.apps; $('#st-sessions').textContent = st.sessions; $('#st-size').textContent = human(st.size);
 }
 
@@ -146,8 +148,9 @@ function renderRows() {
     const tr = document.createElement('tr');
     if (S.picked.has(s.id)) tr.className = 'picked';
     const box = '<input type="checkbox" class="punch"' + (S.lockNow ? ' disabled title="所在应用进程或存储被锁定"' : '') + (S.picked.has(s.id) ? ' checked' : '') + '>';
+    const hot = Date.now() - s.lastMs < 5 * 60000;
     tr.innerHTML = '<td class="col-punch">' + box + '</td>' +
-      '<td><div class="cell-title"><div><div class="sess-name" title="' + esc(s.label) + '">' + esc(s.label) + '</div>' +
+      '<td><div class="cell-title"><div><div class="sess-name" title="' + esc(s.label) + '">' + (hot ? '<span style="color:var(--flare)" title="5 分钟内仍活跃，删除可能导致该应用当前会话丢失">⚡</span> ' : '') + esc(s.label) + '</div>' +
       (s.extra ? '<div class="sess-sub">' + esc(String(s.extra).replace(/^file:/, '')) + '</div>' : '') + '</div></div></td>' +
       '<td class="col-when ' + agoCls(s.lastMs) + '">' + dstr(s.lastMs) + '</td>' +
       '<td class="col-size">' + (s.bytes ? human(s.bytes) : '·') + '</td>';
@@ -207,6 +210,9 @@ function openSlip() {
     ul.appendChild(li);
   });
   $('#slip-more').textContent = picked.length > 10 ? '… 以及另外 ' + (picked.length - 10) + ' 份' : '';
+  const WARN_BASE = '<b>⚠ 警告</b>：会话数据删除后不可恢复（除勾选备份）。云端同步型软件（豆包/Trae 等）本地清除不代表云端记录消失；正在运行的应用会被拒绝写入。';
+  const hotN = picked.filter(s => Date.now() - s.lastMs < 5 * 60000).length;
+  document.querySelector('.slip-warn').innerHTML = WARN_BASE + (hotN ? '<br><b style="color:#b3412f">⚡ 批次含 ' + hotN + ' 个 5 分钟内活跃会话</b>——应用可能正在使用它们，删除后当前上下文即丢。' : '');
   $('#slip-type').value = '';
   $('#slip-fire').disabled = true;
   $('#opt-force-wrap').classList.toggle('hide', true);
@@ -284,6 +290,7 @@ $('.quick').addEventListener('click', e => {
     const cut = Date.now() - days * 86400000;
     S.sessions.forEach(s => { if (s.lastMs < cut) S.picked.add(s.id); });
   }
+  if (b.id === 'q-empty') { S.sessions.forEach(s => { if (s.bytes && s.bytes <= 1024) S.picked.add(s.id); }); }
   renderRows(); updBar();
 });
 $('#search').addEventListener('input', e => { S.filter = e.target.value.trim(); renderRows(); });
