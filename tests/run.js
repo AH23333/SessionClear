@@ -1,0 +1,310 @@
+'use strict';
+// SessionClear 深度测试：全部在 os.tmpdir() 沙盒内，不触碰真实用户数据
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const assert = require('assert');
+const { spawn } = require('child_process');
+const { DatabaseSync } = require('node:sqlite');
+
+const HERE = path.join(__dirname, '..');
+let pass = 0, fail = 0;
+function ok(name, fn) {
+  try { fn(); console.log('  ✔ ' + name); pass++; }
+  catch (e) { console.log('  ✘ ' + name + ' :: ' + e.message); fail++; }
+}
+async function okAsync(name, fn) {
+  try { await fn(); console.log('  ✔ ' + name); pass++; }
+  catch (e) { console.log('  ✘ ' + name + ' :: ' + (e && e.stack || e).toString().split('\n').slice(0, 3).join(' | ')); fail++; }
+}
+
+const DAY = 86400000;
+function buildFixture(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  const H = path.join(root, 'home');
+  // A) file-sessions fixture
+  const proj = path.join(H, '.fakesess', 'projects', 'w1');
+  fs.mkdirSync(proj, { recursive: true });
+  fs.writeFileSync(path.join(proj, 'aaa.jsonl'), 'x'.repeat(1000));
+  fs.mkdirSync(path.join(proj, 'aaa', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'aaa', 'subagents', 'a.log'), 'x'.repeat(200));
+  fs.writeFileSync(path.join(proj, 'bbb.jsonl'), 'x'.repeat(500));
+  fs.writeFileSync(path.join(proj, 'ccc.jsonl'), 'x'.repeat(300));
+  fs.writeFileSync(path.join(proj, 'notes.txt'), 'not a session');
+  const old = (Date.now() - 100 * DAY) / 1000, mid = (Date.now() - 60 * DAY) / 1000, now = Date.now() / 1000;
+  fs.utimesSync(path.join(proj, 'aaa.jsonl'), old, old);
+  fs.utimesSync(path.join(proj, 'aaa', 'subagents', 'a.log'), old, old);
+  fs.utimesSync(path.join(proj, 'aaa', 'subagents'), old, old);
+  fs.utimesSync(path.join(proj, 'aaa'), old, old);
+  fs.utimesSync(path.join(proj, 'bbb.jsonl'), mid, mid);
+  fs.utimesSync(path.join(proj, 'ccc.jsonl'), now, now);
+  // B) opencode-db fixture
+  fs.mkdirSync(path.join(H, '.fakedb'), { recursive: true });
+  const dbp = path.join(H, '.fakedb', 'data.db');
+  mkOpencodeDb(dbp);
+  // C) vscdb fixture
+  const ws = path.join(H, '.fakevsc', 'User', 'workspaceStorage');
+  for (const [h, age] of [['hash1', 40 * DAY], ['hash2', 1 * DAY]]) {
+    fs.mkdirSync(path.join(ws, h), { recursive: true });
+    fs.writeFileSync(path.join(ws, h, 'state.vscdb'), 'x'.repeat(50000));
+    fs.writeFileSync(path.join(ws, h, 'workspace.json'), JSON.stringify({ folder: 'file:///D:/demo/' + h }));
+  }
+  return { H, proj, dbp, ws };
+}
+
+function mkOpencodeDb(p) {
+  const db = new DatabaseSync(p);
+  db.exec(`create table session(id text primary key, title text, time_created int, time_updated int);
+    create table message(id text primary key, session_id text);
+    create table part(id text primary key, session_id text, data text);
+    create table todo(session_id text, data text);
+    create table event(id integer primary key, aggregate_id text, type text, data text);
+    create table event_sequence(aggregate_id text, seq int);`);
+  const old = Date.now() - 120 * DAY, recent = Date.now();
+  const insS = db.prepare('insert into session values(?,?,?,?)');
+  insS.run('S_old', '过期任务', old, old); insS.run('S_new', '近期任务', recent, recent);
+  const insM = db.prepare('insert into message values(?,?)');
+  insM.run('m_o1', 'S_old'); insM.run('m_o2', 'S_old'); insM.run('m_n1', 'S_new');
+  const insP = db.prepare('insert into part values(?,?,?)');
+  insP.run('p_o1', 'S_old', 'x'.repeat(5000)); insP.run('p_o2', 'S_old', 'x'.repeat(5000)); insP.run('p_n1', 'S_new', 'x'.repeat(500));
+  const insE = db.prepare('insert into event(aggregate_id,type,data) values(?,?,?)');
+  [['S_old', 'session.updated.1'], ['m_o1', 'message.updated.1'], ['m_o2', 'message.updated.1'], ['p_o1', 'message.part.updated.1'], ['p_o2', 'message.part.updated.1'], ['S_new', 'session.updated.1'], ['m_n1', 'message.updated.1'], ['p_n1', 'message.part.updated.1']]
+    .forEach(([a, t]) => insE.run(a, t, JSON.stringify({ sessionID: a })));
+  db.prepare('insert into event_sequence values(?,1)').run('S_old');
+  db.prepare('insert into event_sequence values(?,1)').run('S_new');
+  db.close();
+}
+
+function mkNoSessionDb(p) {
+  const db = new DatabaseSync(p);
+  db.exec('create table foo(x)'); db.exec("insert into foo values(1)"); db.close();
+}
+
+// ================= unit phase =================
+const util = require(path.join(HERE, 'src', 'util.js'));
+const { scanStore } = require(path.join(HERE, 'src', 'scanner.js'));
+const { planSessions, cleanFiles, cleanOpencodeDb } = require(path.join(HERE, 'src', 'cleaner.js'));
+
+const F1 = path.join(os.tmpdir(), 'sc-test1-' + Date.now());
+const f1 = buildFixture(F1);
+const appInfo = { id: 'fakesess' };
+
+console.log('== T1 file-sessions 扫描 ==');
+let info1;
+ok('store 定位+计数=3', () => {
+  info1 = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true });
+  assert.strictEqual(info1.sessions.length, 3);
+});
+ok('sidecar 目录计入体积', () => {
+  const a = info1.sessions.find(s => s.id === 'aaa');
+  assert.ok(a.bytes >= 1200 && a.bytes < 2000, 'bytes=' + a.bytes);
+});
+ok('notes.txt 不当会话', () => {
+  assert.ok(!info1.sessions.some(s => s.id === 'notes'));
+});
+
+console.log('== T2 计划器 ==');
+ok('keep-last 1 → 删 aaa bbb', () => {
+  const p = planSessions(info1.sessions, { keepLast: 1 });
+  assert.strictEqual(p.keep.length, 1); assert.strictEqual(p.keep[0].id, 'ccc');
+});
+ok('keep-days 70 → 只删 aaa', () => {
+  const p = planSessions(info1.sessions, { keepDays: 70 });
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa']);
+});
+ok('before 明确日期', () => {
+  const p = planSessions(info1.sessions, { before: new Date(Date.now() - 70 * DAY).toISOString().slice(0, 10) });
+  assert.deepStrictEqual(p.drop.map(x => x.id).sort(), ['aaa']);
+});
+
+console.log('== T3 opencode-db 扫描 ==');
+let info3;
+ok('连接会话库', () => {
+  info3 = scanStore({ kind: 'opencode-db', path: f1.dbp });
+  assert.strictEqual(info3.sessions.length, 2);
+  assert.strictEqual(info3.err, null);
+  const so = info3.sessions.find(s => s.id === 'S_old');
+  assert.ok(so.bytes >= 10000, 'part bytes ' + so.bytes);
+});
+
+console.log('== T4 文件删除（含备份）==');
+const bk = path.join(F1, 'backup');
+ok('删目标文件与 sidecar，保新，留备份', () => {
+  const drop = info1.sessions.filter(s => s.id !== 'ccc');
+  const r = cleanFiles(appInfo, {}, drop, true, bk);
+  assert.strictEqual(r.items, 3); // aaa.jsonl + aaa sidecar 目录 + bbb.jsonl
+  assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa.jsonl')), 'aaa.jsonl 应删');
+  assert.ok(!fs.existsSync(path.join(f1.proj, 'aaa')), 'sidecar 应删');
+  assert.ok(!fs.existsSync(path.join(f1.proj, 'bbb.jsonl')), 'bbb.jsonl 应删');
+  assert.ok(fs.existsSync(path.join(f1.proj, 'ccc.jsonl')), 'ccc 应保留');
+});
+ok('备份目录有副本', () => {
+  const files = [];
+  (function w(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { e.isDirectory() ? w(path.join(d, e.name)) : files.push(e.name); } })(bk);
+  assert.ok(files.includes('aaa.jsonl') && files.includes('bbb.jsonl'), JSON.stringify(files));
+});
+
+console.log('== T5 db 级联删除 + VACUUM ==');
+const db2 = path.join(F1, 'casc.db'); fs.copyFileSync(f1.dbp, db2);
+ok('过期会话级联清除', () => {
+  const r = cleanOpencodeDb({ dbPath: db2, vacuum: true }, [{ id: 'S_old' }], true, null);
+  const db = new DatabaseSync(db2, { readOnly: true });
+  const n = t => db.prepare('select count(*) c from ' + t).get().c;
+  assert.strictEqual(n('session'), 1, 'session left');
+  assert.strictEqual(n('message'), 1, 'msgs left');
+  assert.strictEqual(n('part'), 1, 'parts left');
+  assert.strictEqual(n('event'), 3, 'events left=' + n('event'));
+  assert.strictEqual(n('event_sequence'), 1, 'evseq left');
+  assert.ok(r.vacuumed, 'vacuumed');
+  db.close();
+});
+
+console.log('== T6 守卫 ==');
+ok('非会话库拒绝操作', () => {
+  const bad = path.join(F1, 'bad.db'); mkNoSessionDb(bad);
+  assert.throws(() => cleanOpencodeDb({ dbPath: bad, vacuum: true }, [{ id: 'x' }], true, null), /非会话库/);
+});
+ok('diskFreeMB 可用', () => { assert.ok(util.diskFreeMB('C:/') > 0); });
+const realFree = util.diskFreeMB;
+util.diskFreeMB = () => 1; // 注入假低空间
+const db3 = path.join(F1, 'casc2.db'); fs.copyFileSync(f1.dbp, db3);
+ok('空间不足 → 只删不压并提示', () => {
+  const r = cleanOpencodeDb({ dbPath: db3, vacuum: true }, [{ id: 'S_old' }], true, null);
+  util.diskFreeMB = realFree;
+  assert.ok(r.vacuumSkip && /磁盘空间不足/.test(r.vacuumSkip), JSON.stringify(r));
+  assert.ok(!r.vacuumed);
+  const db = new DatabaseSync(db3, { readOnly: true });
+  assert.strictEqual(db.prepare('select count(*) c from session').get().c, 1); db.close();
+});
+
+console.log('== T7 vscdb 与 glob ==');
+ok('workspaceStorage 枚举', () => {
+  const info = scanStore({ kind: 'vscdb', path: path.join(f1.ws, '..') });
+  const roots = info;
+  const info2 = scanStore({ kind: 'vscdb', path: f1.ws, wsBase: true });
+  // vscdb adapter 期望 path==workspaceStorage 目录
+  const info3x = scanStore({ kind: 'vscdb', path: f1.ws });
+  assert.strictEqual(info3x.sessions.length, 2);
+  assert.ok(info3x.sessions[0].label.includes('demo'), info3x.sessions[0].label);
+});
+ok('通配路径解析（单层 * 段）', () => {
+  fs.mkdirSync(path.join(F1, 'wild', 'one'), { recursive: true });
+  const got = util.resolvePaths(F1.replace(/\\/g, '/') + '/wild/*/y.txt');
+  assert.ok(got.some(g => /wild\/one\/y\.txt$/.test(g.replace(/\\/g, '/'))), JSON.stringify(got));
+});
+
+// ================= e2e server phase =================
+console.log('== T8 server e2e ==');
+awaitMain();
+async function awaitMain() {
+  const F2 = path.join(os.tmpdir(), 'sc-test2-' + Date.now());
+  const f2 = buildFixture(F2);
+  const PORT = 53987;
+  const child = spawn(process.execPath, [path.join(HERE, 'server', 'server.js')], {
+    env: { ...process.env, SESSIONCLEAR_HOME: f2.H, SESSIONCLEAR_PORT: String(PORT), SESSIONCLEAR_CACHE: path.join(F2, 'cache') },
+    windowsHide: true, cwd: HERE,
+  });
+  let eout = ''; child.stderr.on('data', d => { eout += d; });
+  const base = 'http://127.0.0.1:' + PORT;
+  async function jget(u) {
+    for (let k = 0; k < 100; k++) {
+      try { const r = await fetch(base + u); return { code: r.status, body: await r.json().catch(() => null) }; }
+      catch (e) { await new Promise(r => setTimeout(r, 300)); } // 等待 server 就绪
+    }
+    throw new Error('unreachable: ' + u + '\n' + eout.slice(0, 500));
+  }
+  async function jpost(u, obj, noWait) {
+    for (let k = 0; k < 100; k++) {
+      try { const r = await fetch(base + u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj || {}) }); return { code: r.status, body: await r.json().catch(() => null) }; }
+      catch (e) { if (noWait) throw e; await new Promise(r => setTimeout(r, 300)); }
+    }
+    throw new Error('unreachable POST ' + u);
+  }
+  async function overviewReady() {
+    for (let i = 0; i < 240; i++) {
+      const { code, body } = await jget('/api/overview');
+      if (code === 200 && body && body.apps) return body;
+      await new Promise(r => setTimeout(r, 500));
+    }
+    throw new Error('overview never ready');
+  }
+  async function poll(id) {
+    for (let i = 0; i < 300; i++) { const { body } = await jget('/api/jobs/' + id); if (body && (body.state === 'done' || body.state === 'error')) return body; await new Promise(r => setTimeout(r, 500)); }
+    throw new Error('job timeout');
+  }
+  try {
+    await okAsync('启动+扫描（发现三个 auto 应用）', async () => {
+      const body = await overviewReady();
+      const auto = body.apps.filter(a => a.source === 'auto').map(a => a.id);
+      assert.ok(auto.includes('auto:.fakesess'), 'fakesess missing: ' + auto);
+      assert.ok(auto.includes('auto:.fakedb'), 'fakedb missing: ' + auto);
+      assert.ok(auto.includes('auto:.fakevsc'), 'fakevsc missing: ' + auto);
+    });
+    await okAsync('GET / 返回 UI HTML', async () => {
+      const r = await fetch(base + '/'); const t = await r.text();
+      assert.strictEqual(r.status, 200); assert.ok(t.includes('焚 毁 单'), 'page marker');
+    });
+    await okAsync('sessions job：fakesess=3 条', async () => {
+      const body = await overviewReady();
+      const app = body.apps.find(a => a.id === 'auto:.fakesess');
+      const idx = app.stores.findIndex(s => s.kind === 'file-sessions');
+      let res = null;
+      for (let k = 0; k < 60; k++) { res = await jget('/api/sessions?app=' + encodeURIComponent(app.id) + '&store=' + idx); if (res.code === 200) break; await new Promise(x => setTimeout(x, 500)); }
+      const j = await poll(res.body.jobId);
+      assert.strictEqual(j.state, 'done');
+      assert.strictEqual(j.result.items.length, 3, JSON.stringify(j.result.items.map(x => x.id)));
+    });
+    await okAsync('缺 confirm token → 400', async () => {
+      const body = await overviewReady();
+      const app = body.apps.find(a => a.id === 'auto:.fakesess');
+      const idx = app.stores.findIndex(s => s.kind === 'file-sessions');
+      for (let k = 0; k < 60; k++) {
+        const r = await jpost('/api/delete', { app: app.id, store: idx, ids: ['aaa'], backup: false }, true);
+        if (r.code === 409) { await new Promise(x => setTimeout(x, 1000)); continue; }
+        assert.strictEqual(r.code, 400, JSON.stringify(r));
+        break;
+      }
+    });
+    await okAsync('带 token 删除过期会话（真实落盘生效）', async () => {
+      const body = await overviewReady();
+      const app = body.apps.find(a => a.id === 'auto:.fakesess');
+      const idx = app.stores.findIndex(s => s.kind === 'file-sessions');
+      let r = { code: 409 };
+      for (let k = 0; k < 60 && r.code === 409; k++) { r = await jpost('/api/delete', { app: app.id, store: idx, ids: ['aaa', 'bbb'], backup: false, confirm: 'DELETE' }); if (r.code === 409) await new Promise(x => setTimeout(x, 1000)); }
+      assert.strictEqual(r.code, 200, 'delete accepted: ' + JSON.stringify(r));
+      const j = await poll(r.body.jobId);
+      assert.strictEqual(j.state, 'done', JSON.stringify(j.error));
+      assert.ok(!fs.existsSync(path.join(f2.proj, 'aaa.jsonl')), 'aaa deleted on disk');
+      assert.ok(fs.existsSync(path.join(f2.proj, 'ccc.jsonl')), 'ccc kept');
+    });
+    await okAsync('db e2e：删 S_old 级联 event', async () => {
+      const body = await overviewReady();
+      const app = body.apps.find(a => a.id === 'auto:.fakedb');
+      const idx = app.stores.findIndex(s => s.kind === 'opencode-db');
+      assert.ok(idx >= 0, 'opencode store found');
+      let r = { code: 409 };
+      for (let k = 0; k < 60 && r.code === 409; k++) { r = await jpost('/api/delete', { app: app.id, store: idx, ids: ['S_old'], backup: false, confirm: 'DELETE' }); if (r.code === 409) await new Promise(x => setTimeout(x, 1000)); }
+      assert.strictEqual(r.code, 200, 'accepted: ' + JSON.stringify(r));
+      const j = await poll(r.body.jobId);
+      assert.strictEqual(j.state, 'done', 'job err ' + JSON.stringify(j.error));
+      const db = new DatabaseSync(f2.dbp, { readOnly: true });
+      assert.strictEqual(db.prepare('select count(*) c from session').get().c, 1);
+      assert.strictEqual(db.prepare("select count(*) c from event where aggregate_id='S_old'").get().c, 0);
+      db.close();
+    });
+    await okAsync('删除后 overview 缓存作废可再查', async () => {
+      const { code, body } = await jget('/api/overview');
+      assert.ok(code === 200 || code === 202);
+    });
+  } finally {
+    child.kill('SIGTERM');
+    try { child.kill(); } catch (e) {}
+  }
+  // ================= cleanup + summary =================
+  fs.rmSync(F1, { recursive: true, force: true });
+  fs.rmSync(F2, { recursive: true, force: true });
+  console.log('\n===== 结果: pass=' + pass + ' fail=' + fail + ' =====');
+  process.exitCode = fail ? 1 : 0;
+  await new Promise(r => setTimeout(r, 800)); // 给 undici keep-alive 套接字收敛时间，避免 libuv 关闭断言
+  process.exit(process.exitCode);
+}

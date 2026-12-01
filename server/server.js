@@ -9,7 +9,7 @@ const HERE = path.join(__dirname, '..');
 const WEB = path.join(HERE, 'web');
 const WORKER = path.join(HERE, 'src', 'job-worker.js');
 const PORT = Number(process.env.SESSIONCLEAR_PORT || 53129);
-const CACHE = path.join(HERE, '.cache');
+const CACHE = process.env.SESSIONCLEAR_CACHE || path.join(HERE, '.cache');
 
 let scanCache = null;            // 上次 scan 结果 {ts, apps}
 try { const c = JSON.parse(fs.readFileSync(path.join(CACHE, 'scan.json'), 'utf8')); if (c && c.apps && Date.now() - c.ts < 6 * 3600 * 1000) scanCache = c; } catch (e) {}
