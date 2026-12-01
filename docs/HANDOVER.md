@@ -17,13 +17,14 @@
 | CLI v0.1（scan/list/plan/clean + 4 适配器 + dry 默认 + 进程锁 + selfProtect + VACUUM 空间闸） | ✅ | 真实数据：devco 80 会话/25.57GB、wb 30、zcode 141、trae 39+779 |
 | 自动发现 discover（jsonl/opencode-db/vscdb 三签名 + 名称启发 + 预算 + 存储级去重） | ✅ | 真机检出 Kiro/codearts×2/AutoClaw/opencode 独立版等；pnpm-cache 假阳已杀 |
 | **注册表扩充：35 个主流 agent**（claude/codex/copilot-cli/gemini/qwen/iflow/kimi/pi/dsh/goose/continue/cline/roo/kilo/windsurf/cursor/vscode/kiro/zed/marscode/fittencode/jiuwenswarm/codearts×2/trae×2/qoder/codebuddy/opencode/devco/loomy/workbuddy/zcode/doubao） | ✅ | 真机 35 apps / 17 有数据；未装项自动隐藏 |
-| **会话标题可读化**（meta-db / summary 窥探 / codex response_item / opencode 泛型兜底 / vscdb 三 kv+chatSessions+ws 路径回落） | ✅ | 真机覆盖率：devco 80/80、loomy 95/95、opencode 201/201、zcode 141/141、workbuddy 30/30、trae 38/39、vscode 116/116、kiro 4/4 |
-| **附属数据语义化**（store label + aux 标记 + UI 虚线 chip + 非会话横幅 + 空占位目录过滤） | ✅ | History/traces/artifacts/memory/snapshot 均标 AUX，不再冒充会话 |
+| **会话标题可读化**（meta-db / summary 窥探 / codex response_item / opencode 泛型兜底 / vscdb 三 kv+entries 对象形制+chatSessions customTitle / DSH zstd 头合成 / MarsCode json-array turns.query） | ✅ | 真机覆盖率：devco 80/80、loomy 95/95、opencode 201/201、zcode 141/141、workbuddy 30/30、dsh 27/27、marscode 8/8、vscode 过滤后 17/17 全有标题 |
+| **vscdb 噪音过滤**（hasChatEvidence：无聊天数据的工作区不列，VS Code 116→17、Kiro 4→1） | ✅ | 真机重扫对比 |
+| **附属数据语义化**（store label + aux 标记 + UI 虚线 chip + 非会话横幅 + 空占位目录过滤 + sharedTarget 整文件删除警告） | ✅ | History/traces/artifacts/memory/snapshot 均标 AUX，不再冒充会话 |
 | server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
 | web UI | ✅ | 浏览器实测 |
-| 测试基线 | **24/24** | `npm test`（本轮全绿） |
+| 测试基线 | **26/26** | `npm test`（本轮全绿） |
 
-提交历史（`git log --oneline` 现读为准，此处为里程碑）：骨架→CLI→发现器→worker+server→UI→修复批（sidecar 假会话/发现去重/标题）→测试。
+提交历史（`git log --oneline` 现读为准，共 19+）：骨架→CLI→发现器→worker+server→UI→修复批→标题一轮→注册表 35 款→vscdb 过滤/dsh/marscode 二轮。
 
 ## 2. 下一步（按序）
 

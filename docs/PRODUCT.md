@@ -12,14 +12,15 @@
 
 ## 2. 存储模型（本项目最重要的领域知识）
 
-agent 会话落盘只见到四种形态，全部来自盘上逆向实测：
+agent 会话落盘只见到五种形态，全部来自盘上逆向实测：
 
 | kind | 特征 | 实例 | 删除语义 |
 |---|---|---|---|
 | `file-sessions` | `projects/<ws>/<uuid>.jsonl` + `<uuid>/` sidecar 子目录 | Qoder、WorkBuddy | 删文件+同名目录；WorkBuddy 需级联 `workbuddy.db sessions` 行 |
 | `opencode-db` | SQLite：`session/message/part/event…`，opencode 血统 | DevEco Code、Loomy、ZCode、OpenCode | SQL 级联删 + VACUUM；**event 表 `aggregate_id` 直指 session id，是体积大头** |
-| `vscdb` | VSCode 式 `User/workspaceStorage/<hash>/state.vscdb` | Trae CN、Cursor、VS Code | 按工作区目录整体删（会话细粒度在云端/kv 不可靠） |
-| `file-sessions-dir` | 每目录=一次会话/产物，mtime=时间 | Trae History、ZCode artifacts、`.claude` 类 | 删目录 |
+| `vscdb` | VSCode 式 `User/workspaceStorage/<hash>/state.vscdb` | Trae CN、Cursor、VS Code | 按工作区目录整体删（**仅列有聊天证据的工作区**，会话细粒度在云端/kv 不可靠） |
+| `file-sessions-dir` | 每目录=一次会话/产物，mtime=时间；`unit:'file'` 时一个文件=一会话 | Trae History、ZCode artifacts、`.claude` 类、DSH(zstd) | 删目录/文件 |
+| `json-array` | 单个 json 文件内数组=多会话 | MarsCode chat_histories | 显示按会话、**删除粒度=整文件**（sharedTarget 警告） |
 
 ```mermaid
 flowchart LR

@@ -35,6 +35,10 @@
   - VSCode 系（Trae/Kiro/codearts）：`state.vscdb → ItemTable['chat.ChatSessionStore.index']` 的 sessions[].title；Trae 的 `ModularData/ai-agent/database.db` **不是明文 sqlite**（"file is not a database"，加密）此路不通；
   - 列自适应：查询 `directory` 等可选列前必须 pragma 检查，否则 fixture 库直接 SQL 抛错 → sessions 空 → 删除级联"nothing to drop"假成功。
 - **B11 vscdb 工作区目录的 workspace.json folder 是 URI 编码**（`file:///d%3A/Visual%20Studio...`），直接显示是乱码路径，必须 decodeURIComponent。
+- **B12 VS Code 系工作区噪音**（标题二轮）：workspaceStorage 下大多数目录只是"打开过的项目"，**没有聊天数据**（实测 VS Code 116 个工作区仅 17 个有 chatSessions/kv 证据）。vscdb 枚举必须先过 `hasChatEvidence`（chatSessions 含非空会话 或 chat kv 非空且含 title 类字段），否则列表全是无意义路径。
+- **B13 DSH 会话 = zstd 压缩 jsonl 目录**：`sessions/<工作区>/<uuid>/session.v4.jsonl.zstd`，Node ≥ 23.8 的 `zlib.zstdDecompressSync` 可直接解（实测 OK）。主会话文件可能只有 session 头一行（正文在云端/父会话）→ 标题合成 `DSH会话 · <cwd末段> · <preset>（子代理）`。
+- **B14 MarsCode 是"一个文件装多会话"**：`chat/<uid>/chat_histories.json` 数组（chatId/turns[].query/timestamp）→ 新增 `json-array` kind。**删除粒度=整文件**（删一条=全历史没了），条目带 `sharedTarget` 标记，焚毁单必须显式警告。
+- **B15 v2 会话索引 entries 是对象形制**：新版 VS Code 系 `chat.ChatSessionStore.index` 的 value 为 `{version:2, entries:{id:{title,lastMessageDate,isEmpty}}}`（v1 是 `sessions` 数组）——`Array.isArray` 之后还要 `Object.values`；`isEmpty:true` 条目跳过。另注意 hasChatEvidence 的 kv 长度阈值别设太高（interactive.sessions 短标题串 ~31 字符，阈值 40 会误杀）。
 
 ## C. 工程实践类
 
