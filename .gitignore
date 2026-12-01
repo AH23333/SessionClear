@@ -1,0 +1,7 @@
+# 运行产物与用户数据，绝不入库
+node_modules/
+.cache/
+backups/
+apps.auto.json
+*.log
+_probe*

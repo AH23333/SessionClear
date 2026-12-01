@@ -1,0 +1,14 @@
+{
+  "name": "sessionclear",
+  "version": "0.2.0",
+  "description": "AI agent 会话数据清理工具：自动识别本机 agent 软件，账本式查看会话，防误删焚毁（CLI + Web UI）",
+  "bin": { "sessionclear": "bin/sessionclear.js" },
+  "main": "src/cli.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "cli": "node bin/sessionclear.js",
+    "test": "node tests/run.js"
+  },
+  "engines": { "node": ">=23.0.0" },
+  "license": "MIT"
+}
