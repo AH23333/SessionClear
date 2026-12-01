@@ -14,12 +14,14 @@
 
 | 单元 | 状态 | 验证证据 |
 |---|---|---|
-| CLI v0.1（scan/list/plan/clean + 4 适配器 + dry 默认 + 进程锁 + selfProtect + VACUUM 空间闸） | ✅ | 真实数据：devco 79 会话/25.55GB、wb 72、zcode 141、trae 39+779 |
-| 自动发现 discover（jsonl/opencode-db/vscdb 三签名 + 名称启发 + 预算 + 存储级去重） | ✅ | 真机检出 Kiro/codearts×2/AutoClaw/opencode 独立版等 7 个未注册 agent；pnpm-cache 假阳已杀 |
-| 会话标题可读化（meta-db / jsonl summary 窥探 / opencode 泛型兜底 / vscdb kv） | ✅ | WorkBuddy 真机列表全显中文标题（"整理课程ppt知识要点"等）；测试 T1b/T7 覆盖 |
-| server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 T8 |
-| web UI（档案柜 + 焚毁单 + 任务坞 + 快选/搜索/⚡活跃警告） | ✅ | 浏览器实测截图：索引页 13 应用/28.73GB、WorkBuddy 明细、Trae 明细、卡片选中态 |
-| 测试基线 | **23/23** | `npm test` 全绿（本轮） |
+| CLI v0.1（scan/list/plan/clean + 4 适配器 + dry 默认 + 进程锁 + selfProtect + VACUUM 空间闸） | ✅ | 真实数据：devco 80 会话/25.57GB、wb 30、zcode 141、trae 39+779 |
+| 自动发现 discover（jsonl/opencode-db/vscdb 三签名 + 名称启发 + 预算 + 存储级去重） | ✅ | 真机检出 Kiro/codearts×2/AutoClaw/opencode 独立版等；pnpm-cache 假阳已杀 |
+| **注册表扩充：35 个主流 agent**（claude/codex/copilot-cli/gemini/qwen/iflow/kimi/pi/dsh/goose/continue/cline/roo/kilo/windsurf/cursor/vscode/kiro/zed/marscode/fittencode/jiuwenswarm/codearts×2/trae×2/qoder/codebuddy/opencode/devco/loomy/workbuddy/zcode/doubao） | ✅ | 真机 35 apps / 17 有数据；未装项自动隐藏 |
+| **会话标题可读化**（meta-db / summary 窥探 / codex response_item / opencode 泛型兜底 / vscdb 三 kv+chatSessions+ws 路径回落） | ✅ | 真机覆盖率：devco 80/80、loomy 95/95、opencode 201/201、zcode 141/141、workbuddy 30/30、trae 38/39、vscode 116/116、kiro 4/4 |
+| **附属数据语义化**（store label + aux 标记 + UI 虚线 chip + 非会话横幅 + 空占位目录过滤） | ✅ | History/traces/artifacts/memory/snapshot 均标 AUX，不再冒充会话 |
+| server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
+| web UI | ✅ | 浏览器实测 |
+| 测试基线 | **24/24** | `npm test`（本轮全绿） |
 
 提交历史（`git log --oneline` 现读为准，此处为里程碑）：骨架→CLI→发现器→worker+server→UI→修复批（sidecar 假会话/发现去重/标题）→测试。
 

@@ -44,8 +44,11 @@
 - **C4 发现器要限幅**：无 cap 的递归 jsonl 扫描会啃穿 `AppData\Local\Microsoft` 这类巨型树——`MAX_JSONL_SCAN` 采样帽 + SKIP_NAMES 黑名单 + BUDGET 遍历预算。
 - **C5 e2e 被陈旧扫描缓存污染**：server 启动加载 `.cache/scan.json`（6h TTL），上一轮**真实 home** 的缓存让 fixture 测试拿到真实机器列表。处置：`SESSIONCLEAR_CACHE` 环境变量隔离测试缓存目录（测试必设）。
 - **C6 fixture 的 sidecar mtime 要逐文件 utimes**：只设目录 mtime 不够——dirStat 取**内部文件**最大 mtime，新写入的子文件会把旧会话顶成"最新"，计划器排序全错。
-- **C7 断言 API 返回体先看路由包装**：`/api/sessions` 的 `{jobId}` 在 `body` 里，写成 `res.jobId` 得 undefined → poll 死循环假超时。
 - **C8 删除后 overview 缓存必须作废**：delete job done → `scanCache=null`，且 GET overview 在无缓存时自动触发重扫返回 202——前端统一 `overviewReady()` 轮询到 200 再取数。
+- **C9 断言 API 返回体先看路由包装**：`/api/sessions` 的 `{jobId}` 在 `body` 里，写成 `res.jobId` 得 undefined → poll 死循环假超时。
+- **C10 `j.sessions || j.entries || ...` 的数组原型遮蔽**：value 解析出**数组**时，`j.entries` 命中的是 `Array.prototype.entries` 方法（truthy！），`.slice` 当场炸且被 catch 静默吞——**必须先 `Array.isArray(j)` 分支**，再摸属性。
+- **C11 层级结构用通配展开而不是加深枚举**：dsh 是 `sessions/<工作区>/<会话uuid>/`、marscode 是 `chat/<uid>/*.json`——两层结构若让 dir 适配器加深递归会把工作区当成会话；正确姿势=注册路径写单层 `*`（`{HOME}/.dsh/sessions/*`），resolvePaths 展开后每根仍按一层枚举。
+- **C12 空占位目录不算会话**：`sessions/v1` 这类版本壳目录 files=0，dir 枚举须过滤否则 UI 出无意义条目。
 
 ## D. 同类项目调研（2026-12-01，指导取舍）
 

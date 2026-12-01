@@ -76,10 +76,10 @@ flowchart LR
 
 | 存储 | 标题来源 | 兜底链 |
 |---|---|---|
-| file-sessions | 元数据库 `sessions.title/custom_title`（WorkBuddy） | jsonl 首行 `summary` → 首条 user 文本 → `工作区/文件名` |
+| file-sessions | 元数据库 `sessions.title/custom_title`（WorkBuddy） | jsonl 首行 `summary` → 首条 user 文本（含 Codex `response_item` 形制）→ `工作区/文件名` |
 | opencode-db | `session.title` | 泛型名检测（同 title>60%）→ 首条 user text part → id |
-| vscdb | `state.vscdb ItemTable['chat.ChatSessionStore.index']` 最近 3 条 title | `chatSessions/*.json` → 解码后的工作区路径 |
-| file-sessions-dir | —（目录名即语义） | 目录名 |
+| vscdb | kv 三源轮询：`chat.ChatSessionStore.index` / `interactive.sessions` / `memento/interactive-session` | `chatSessions/*.json`（customTitle→末条 request message）→ **解码后的工作区路径** |
+| file-sessions-dir | —（目录名即语义；unit:'file' 时文件名+store 语义前缀） | 目录名 |
 
 ## 6. 同类项目对照（详见 PITFALLS D 节）
 
