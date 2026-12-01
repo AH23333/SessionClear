@@ -1,0 +1,133 @@
+'use strict';
+// SessionClear UI Server —— 零依赖：内置 http 静态服务 + JSON API + 子进程任务队列
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const HERE = path.join(__dirname, '..');
+const WEB = path.join(HERE, 'web');
+const WORKER = path.join(HERE, 'src', 'job-worker.js');
+const PORT = Number(process.env.SESSIONCLEAR_PORT || 53129);
+const CACHE = path.join(HERE, '.cache');
+
+let scanCache = null;            // 上次 scan 结果 {ts, apps}
+try { const c = JSON.parse(fs.readFileSync(path.join(CACHE, 'scan.json'), 'utf8')); if (c && c.apps && Date.now() - c.ts < 6 * 3600 * 1000) scanCache = c; } catch (e) {}
+let busy = false;                 // 同时只允许一个重任务（VACUUM 独占）
+const jobs = new Map();           // id -> {type,state,progress,log,result,error}
+
+function newId() { return 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+function runJob(spec, tag) {
+  const id = newId();
+  const job = { id, ...tag, state: 'running', progress: null, result: null, error: null, log: [] };
+  jobs.set(id, job);
+  const child = spawn(process.execPath, [WORKER, JSON.stringify(spec)], {
+    env: process.env, windowsHide: true, cwd: HERE,
+  });
+  let buf = '';
+  child.stdout.on('data', d => {
+    buf += d.toString('utf8');
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      let m; try { m = JSON.parse(line); } catch (e) { continue; }
+      if (m.ev === 'progress') { job.progress = m; if (job.log.length < 200) job.log.push(m); }
+      else if (m.ev === 'result') { job.state = 'done'; job.result = m.data; }
+      else if (m.ev === 'error') { job.state = 'error'; job.error = m.message; }
+    }
+  });
+  child.stderr.on('data', d => { const s = d.toString('utf8'); if (!/ExperimentalWarning|trace-warnings/.test(s) && job.log.length < 200) job.log.push({ ev: 'stderr', text: s.slice(0, 200) }); });
+  child.on('exit', code => {
+    busy = false;
+    if (job.state === 'running') { job.state = code === 0 ? 'done' : 'error'; if (code !== 0) job.error = 'worker exit ' + code; }
+    if (job.state === 'done' && tag && tag.cacheScan && job.result) {
+      scanCache = { ts: Date.now(), apps: job.result.apps };
+      try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(path.join(CACHE, 'scan.json'), JSON.stringify(scanCache)); } catch (e) {}
+    }
+    if (job.state === 'done' && tag && tag.kind === 'delete') scanCache = null; // 删除后缓存作废
+  });
+  return job;
+}
+
+// ---- 路由 ----
+function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(b); }
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let d = ''; req.on('data', c => { d += c; if (d.length > 1e6) reject(new Error('body too big')); });
+    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch (e) { reject(e); } });
+  });
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+
+function serveStatic(res, urlPath) {
+  let fp = path.join(WEB, urlPath === '/' ? 'index.html' : urlPath);
+  if (!fp.startsWith(WEB)) { res.writeHead(403); return res.end('forbidden'); }
+  fs.readFile(fp, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}
+
+function appById(id) {
+  if (!scanCache) return null;
+  return scanCache.apps.find(a => a.id === id) || null;
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const p = u.pathname;
+  try {
+    if (p.startsWith('/api/')) {
+      if (req.method === 'POST' && p === '/api/scan') {
+        if (busy) return json(res, 409, { error: 'busy', message: '已有任务在执行，请稍候' });
+        busy = true;
+        const job = runJob({ type: 'scan', skipDiscover: u.searchParams.get('quick') === '1' }, { kind: 'scan', cacheScan: true });
+        return json(res, 200, { jobId: job.id });
+      }
+      if (req.method === 'GET' && p === '/api/overview') {
+        if (scanCache) return json(res, 200, scanCache);
+        if (!busy) { busy = true; runJob({ type: 'scan', skipDiscover: u.searchParams.get('quick') === '1' }, { kind: 'scan', cacheScan: true }); }
+        return json(res, 202, { pending: true, message: '扫描进行中' });
+      }
+      if (req.method === 'GET' && p === '/api/jobs') return json(res, 200, [...jobs.values()].map(j => ({ id: j.id, kind: j.kind, state: j.state, progress: j.progress, error: j.error })));
+      const mJob = p.match(/^\/api\/jobs\/([\w.]+)$/);
+      if (req.method === 'GET' && mJob) {
+        const j = jobs.get(mJob[1]);
+        if (!j) return json(res, 404, { error: 'no job' });
+        return json(res, 200, { id: j.id, kind: j.kind, state: j.state, progress: j.progress, result: j.result, error: j.error, log: j.log.slice(-20) });
+      }
+      if (req.method === 'GET' && p === '/api/sessions') {
+        if (busy) return json(res, 409, { error: 'busy' });
+        const app = appById(u.searchParams.get('app'));
+        if (!app) return json(res, 404, { error: 'app 不存在或先 scan' });
+        busy = true;
+        const job = runJob({ type: 'sessions', app, storeIndex: Number(u.searchParams.get('store') || 0) }, { kind: 'sessions', app: app.id });
+        return json(res, 200, { jobId: job.id });
+      }
+      if (req.method === 'POST' && p === '/api/delete') {
+        const body = await readBody(req);
+        const app = appById(body.app);
+        if (!app) return json(res, 404, { error: 'app 不存在或先 scan' });
+        if (busy) return json(res, 409, { error: 'busy', message: '有任务在跑（可能正在 VACUUM 大库）' });
+        // 删除前置守卫：进程状态现查（用 overview 的 running 可能过期，worker 里还会查一次）
+        if (!Array.isArray(body.ids) || !body.ids.length) return json(res, 400, { error: 'ids 必填' });
+        if (body.confirm !== 'DELETE') return json(res, 400, { error: 'confirm token 不符：必须为 DELETE' });
+        busy = true;
+        const job = runJob({ type: 'delete', app, storeIndex: Number(body.store || 0), ids: body.ids, backup: !!body.backup, force: !!body.force }, { kind: 'delete', app: app.id, count: body.ids.length });
+        return json(res, 200, { jobId: job.id });
+      }
+      return json(res, 404, { error: 'unknown api' });
+    }
+    return serveStatic(res, p);
+  } catch (e) { return json(res, 500, { error: e.message.slice(0, 200) }); }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log('SessionClear UI: http://127.0.0.1:' + PORT);
+  console.log('home: ' + (process.env.SESSIONCLEAR_HOME || process.env.USERPROFILE || require('os').homedir()));
+  if (!scanCache) { busy = true; runJob({ type: 'scan' }, { kind: 'scan', cacheScan: true }); } // 无缓存才预热扫描
+});

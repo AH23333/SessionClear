@@ -1,0 +1,112 @@
+'use strict';
+// SessionClear job worker: 每任务一个子进程，stdout 输出 JSON 行协议
+// 输入: argv[2] = job JSON {type, ...}
+// 输出: {ev:"progress",...} / {ev:"result",data} / {ev:"error",message}
+const fs = require('fs');
+const path = require('path');
+process.stderr.setMaxListeners && process.stderr.setMaxListeners(0);
+const S = m => process.stdout.write(JSON.stringify(m) + '\n');
+const HERE = path.join(__dirname, '..');
+try { require('module').Module._cache; } catch (e) {}
+const util = require('./util');
+const { scanStore } = require('./scanner');
+const { discover } = require('./discover');
+const { planSessions, cleanFiles, cleanOpencodeDb } = require('./cleaner');
+
+const job = JSON.parse(process.argv[2]);
+const REG = JSON.parse(fs.readFileSync(path.join(HERE, 'apps.json'), 'utf8'));
+let EXTRA = [];
+try { EXTRA = JSON.parse(fs.readFileSync(path.join(HERE, 'apps.auto.json'), 'utf8')); } catch (e) {}
+
+function storeInfoOf(app, storeDef) {
+  const info = scanStore(storeDef);
+  info.def = storeDef;
+  info.running = !!(app.exe && app.exe.length && util.procRunning(app.exe, 0));
+  return info;
+}
+
+async function run() {
+  if (job.type === 'scan') {
+    const knownPaths = [];
+    for (const a of REG.apps) for (const s of a.stores) knownPaths.push(s.path);
+    const appsOut = [];
+    for (const a of REG.apps.concat(EXTRA)) {
+      const stores = a.stores.map(s => {
+        const info = scanStore(s);
+        const sum = info.sessions.reduce((x, y) => x + y.bytes, 0);
+        const times = info.sessions.map(x => x.lastMs).filter(Boolean);
+        return {
+          kind: info.kind, path: info.label, rawPath: s.path, sessions: info.sessions.length,
+          bytes: sum, firstMs: times.length ? Math.min(...times) : 0, lastMs: times.length ? Math.max(...times) : 0,
+          dbBytes: info.dbBytes || 0, dbErr: info.err || null,
+          exists: fs.existsSync(util.resolvePaths(s.path)[0] || 'x') || !!info.sessions.length,
+          vacuum: !!s.vacuum, selfProtect: !!s.selfProtect, def: s,
+          lockedBy: null,
+        };
+      });
+      const running = !!(a.exe && a.exe.length && util.procRunning(a.exe, 0));
+      appsOut.push({
+        id: a.id, name: a.name, source: a.source || 'registered', exe: a.exe || [], running,
+        stores, totalBytes: stores.reduce((x, s) => x + s.bytes, 0),
+        locked: running || stores.some(s => s.selfProtect),
+        lockedReason: running ? (a.exe && a.exe.join(',')) + ' 正在运行' : (stores.some(s => s.selfProtect) ? '工具自身活动库，禁止写' : null),
+      });
+    }
+    let autoHits = [];
+    if (!job.skipDiscover) {
+      try { autoHits = discover(knownPaths); } catch (e) { S({ ev: 'progress', phase: 'discover', warn: e.message.slice(0, 120) }); }
+      for (const a of autoHits) {
+        if (appsOut.some(x => x.id === a.id)) continue;
+        const stores = a.stores.map(s => {
+          if (s.kind === 'file-sessions') s.sidecar = true;
+          let info;
+          try { info = scanStore(s); } catch (e) { info = { kind: s.kind, label: s.path, sessions: [] }; }
+          const sum = info.sessions.reduce((x, y) => x + y.bytes, 0);
+          const times = info.sessions.map(x => x.lastMs).filter(Boolean);
+          return {
+            kind: info.kind, path: info.label, rawPath: s.path, sessions: info.sessions.length, bytes: sum,
+            firstMs: times.length ? Math.min(...times) : 0, lastMs: times.length ? Math.max(...times) : 0,
+            dbBytes: info.dbBytes || s.probeBytes || 0, dbErr: info.err || null, exists: true,
+            vacuum: info.kind === 'opencode-db', auto: true, def: s,
+          };
+        }).filter(s => s.sessions > 0 || s.dbBytes > 0);
+        if (!stores.length) continue;
+        appsOut.push({
+          id: a.id, name: a.name, source: 'auto', exe: a.exe || [], running: !!a.running,
+          stores, totalBytes: stores.reduce((x, s) => x + s.bytes, 0),
+          locked: !!a.running, lockedReason: a.running ? '同名进程运行中' : null,
+        });
+      }
+    }
+    S({ ev: 'result', data: { home: util.HOME, ts: Date.now(), apps: appsOut } });
+  } else if (job.type === 'sessions') {
+    const app = job.app;
+    const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
+    const info = storeInfoOf(app, storeDef);
+    const items = info.sessions.sort((a, b) => b.lastMs - a.lastMs).map(s => ({
+      id: s.id, label: s.label, extra: s.extra || '', lastMs: s.lastMs, bytes: s.bytes, files: s.files || 0,
+    }));
+    S({ ev: 'result', data: { kind: info.kind, running: info.running, items, dbPath: info.dbPath || null, dbBytes: info.dbBytes || 0 } });
+  } else if (job.type === 'delete') {
+    const app = job.app;
+    const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
+    if (app.running && !job.force) throw new Error('进程运行中: ' + (app.exe || []).join(','));
+    if (storeDef.selfProtect && !job.force) throw new Error('selfProtect 存储需 --force');
+    const info = storeInfoOf(app, storeDef);
+    const idset = new Set(job.ids);
+    const drop = info.sessions.filter(s => idset.has(s.id));
+    if (!drop.length) { S({ ev: 'result', data: { freed: 0, items: 0, rows: {}, note: '无匹配会话' } }); return; }
+    let backupDir = null;
+    if (job.backup) { backupDir = path.join(HERE, 'backups', new Date().toISOString().slice(0, 10)); fs.mkdirSync(backupDir, { recursive: true }); }
+    let out;
+    if (info.kind === 'opencode-db') {
+      out = cleanOpencodeDb({ dbPath: info.dbPath, vacuum: storeDef.vacuum !== false }, drop, true, backupDir, m => S({ ev: 'progress', ...m }));
+      out.items = drop.length;
+    } else {
+      out = cleanFiles(app, storeDef, drop, true, backupDir, m => S({ ev: 'progress', ...m }));
+      if (out.metaRows) out.rows = { 'meta-sessions': out.metaRows };
+    }
+    S({ ev: 'result', data: out });
+  } else S({ ev: 'error', message: 'unknown job ' + job.type });
+}
+run().catch(e => S({ ev: 'error', message: String(e && e.message || e).slice(0, 300) }));
