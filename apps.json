@@ -1,0 +1,86 @@
+{
+  "home": "auto",
+  "apps": [
+    {
+      "id": "devco",
+      "id2": "deveco-code",
+      "name": "DevEco Code (HarmonyOS agent)",
+      "exe": ["deveco.exe"],
+      "stores": [
+        { "kind": "opencode-db", "path": "{HOME}/.local/share/deveco/deveco.db", "vacuum": true,
+          "side": ["{HOME}/.local/share/deveco/log", "{HOME}/.local/share/deveco/analytics"] }
+      ]
+    },
+    {
+      "id": "loomy",
+      "name": "Loomy",
+      "exe": ["Loomy.exe", "loomy.exe"],
+      "stores": [
+        { "kind": "opencode-db", "path": "C:/Users/Public/Loomy/*/share/opencode/opencode.db", "vacuum": true, "selfProtect": true }
+      ]
+    },
+    {
+      "id": "zcode",
+      "name": "ZCode",
+      "exe": ["ZCode.exe", "zcode.exe"],
+      "stores": [
+        { "kind": "opencode-db", "path": "{HOME}/.zcode/cli/db/db.sqlite", "vacuum": true },
+        { "kind": "file-sessions-dir", "path": "{HOME}/.zcode/cli/artifacts" }
+      ]
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy",
+      "exe": ["WorkBuddy.exe", "workbuddy.exe"],
+      "stores": [
+        { "kind": "file-sessions", "path": "{HOME}/.workbuddy/projects", "sidecar": true, "glob": "**/*.jsonl",
+          "meta-db": "{HOME}/.workbuddy/workbuddy.db" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/.workbuddy/file-history" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/.workbuddy/traces" }
+      ]
+    },
+    {
+      "id": "qoder",
+      "name": "Qoder (已卸载)",
+      "exe": [],
+      "stores": [
+        { "kind": "file-sessions", "path": "{HOME}/.qoder/projects", "sidecar": true, "glob": "**/*.jsonl" }
+      ]
+    },
+    {
+      "id": "trae",
+      "name": "Trae CN",
+      "exe": ["Trae CN.exe", "Trae.exe"],
+      "stores": [
+        { "kind": "vscdb", "path": "{HOME}/AppData/Roaming/Trae CN/User/workspaceStorage", "note": "按工作区目录整体清理" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/AppData/Roaming/Trae CN/User/History", "safeDelete": true }
+      ]
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor (已卸载)",
+      "exe": [],
+      "stores": [
+        { "kind": "vscdb", "path": "{HOME}/AppData/Roaming/Cursor/User/workspaceStorage" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/AppData/Roaming/Cursor/User/History", "safeDelete": true }
+      ]
+    },
+    {
+      "id": "codebuddy",
+      "name": "CodeBuddy 插件残留",
+      "exe": [],
+      "stores": [
+        { "kind": "file-sessions", "path": "{HOME}/.codebuddy/sessions", "sidecar": false }
+      ]
+    },
+    {
+      "id": "doubao",
+      "name": "豆包（云端为主，本地仅缓存）",
+      "exe": ["Doubao.exe"],
+      "stores": [
+        { "kind": "file-sessions-dir", "path": "{HOME}/AppData/Local/Doubao/User Data/Default/sandbox_envs_dir" },
+        { "kind": "file-sessions-dir", "path": "{HOME}/Doubao/chats" }
+      ]
+    }
+  ]
+}
