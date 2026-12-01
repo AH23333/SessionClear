@@ -28,12 +28,14 @@ function buildFixture(root) {
   fs.writeFileSync(path.join(proj, 'aaa.jsonl'), 'x'.repeat(1000));
   fs.mkdirSync(path.join(proj, 'aaa', 'subagents'), { recursive: true });
   fs.writeFileSync(path.join(proj, 'aaa', 'subagents', 'a.log'), 'x'.repeat(200));
+  fs.writeFileSync(path.join(proj, 'aaa', 'subagents', 'agent-1.jsonl'), 'x'.repeat(150)); // sidecar 内子会话文件，不得算独立会话
   fs.writeFileSync(path.join(proj, 'bbb.jsonl'), 'x'.repeat(500));
   fs.writeFileSync(path.join(proj, 'ccc.jsonl'), 'x'.repeat(300));
   fs.writeFileSync(path.join(proj, 'notes.txt'), 'not a session');
   const old = (Date.now() - 100 * DAY) / 1000, mid = (Date.now() - 60 * DAY) / 1000, now = Date.now() / 1000;
   fs.utimesSync(path.join(proj, 'aaa.jsonl'), old, old);
   fs.utimesSync(path.join(proj, 'aaa', 'subagents', 'a.log'), old, old);
+  fs.utimesSync(path.join(proj, 'aaa', 'subagents', 'agent-1.jsonl'), old, old);
   fs.utimesSync(path.join(proj, 'aaa', 'subagents'), old, old);
   fs.utimesSync(path.join(proj, 'aaa'), old, old);
   fs.utimesSync(path.join(proj, 'bbb.jsonl'), mid, mid);

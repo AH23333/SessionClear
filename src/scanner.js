@@ -23,18 +23,34 @@ function scanFileSessions(store) {
   const sessions = [];
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
-    for (const f of listFiles(root, /\.jsonl$/i)) {
+    const all = listFiles(root, /\.jsonl$/i);
+    // 排除 sidecar 目录内的子 jsonl：<parent>/<uuid>.jsonl 存在时，<parent>/<uuid>/** 里的文件属于同一会话
+    const isSidecarInner = f => {
+      // 向上走目录祖先链：任一祖先目录 X 旁存在 X.jsonl，则本文件属于该会话的 sidecar
+      let dir = path.dirname(f.p);
+      while (dir.length > root.length && !path.relative(root, dir).startsWith('..')) {
+        if (fs.existsSync(dir + '.jsonl')) return true;
+        const up = path.dirname(dir);
+        if (up === dir) break;
+        dir = up;
+      }
+      return false;
+    };
+    for (const f of all) {
+      if (isSidecarInner(f)) continue;
       const side = f.p.replace(/\.jsonl$/i, '');
       let sideBytes = 0, sideFiles = 0, sideM = 0;
       if (store.sidecar && fs.existsSync(side) && fs.statSync(side).isDirectory()) {
         const d = dirStat(side); sideBytes = d.bytes; sideFiles = d.files; sideM = d.maxM;
       }
+      const rel = path.relative(root, f.p).replace(/\\/g, '/');
+      const parts = rel.split('/');
       sessions.push({
         id: path.basename(f.p, path.extname(f.p)),
         lastMs: Math.max(f.st.mtimeMs, sideM),
         bytes: f.st.size + sideBytes,
         files: 1 + sideFiles,
-        label: (f.p.replace(root, '.')).slice(0, 90),
+        label: parts.length > 1 ? parts[parts.length - 2] + '/' + path.basename(f.p) : rel,
         targets: store.sidecar && fs.existsSync(side) ? [f.p, side] : [f.p],
       });
     }
