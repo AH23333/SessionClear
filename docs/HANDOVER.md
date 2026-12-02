@@ -4,9 +4,9 @@
 
 ## 0. 项目坐标
 
-- 路径：`D:\Visual Studio Code\Something\SessionClear`（本机真实用户目录 `C:\Users\34697`；**若在工具/沙盒环境跑，必设 `SESSIONCLEAR_HOME` 或 `--home`**，测试另设 `SESSIONCLEAR_CACHE`）
+- 路径：`<WORKSPACE>\SessionClear`（本机真实用户目录以 `C:\Users\<USER>` 代称；**若在工具/沙盒环境跑，必设 `SESSIONCLEAR_HOME` 或 `--home`**，测试另设 `SESSIONCLEAR_CACHE`）
 - UI：`npm start` → http://127.0.0.1:53129 （当前有一个实例正在跑，`tasklist | findstr node` 现读为准）
-- CLI：`node bin/sessionclear.js scan --home C:\Users\34697`
+- CLI：`node bin/sessionclear.js scan --home C:\Users\<USER>`
 - 测试：`npm test`（node tests/run.js —— **fixture 隔离，不碰真实用户数据**，当前基线 **23/23 绿**）
 - git：小步提交、作者身份 `-c user.name=AH -c user.email=ah@localhost` 注入（不改 git config）；提交信息 ASCII 单行内联（多行中文须落盘 -F，见 PITFALLS 惯例）。
 
