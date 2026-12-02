@@ -20,6 +20,8 @@ function cleanUserText(s) {
     s = s.slice(m[0].length);
   }
   s = s.replace(/^\s+/, '');
+  const uq = s.match(/^<user_query>\s*([\s\S]*?)\s*<\/user_query>\s*$/i); // WorkBuddy 包装层解套
+  if (uq) s = uq[1];
   return clip(s);
 }
 // content 多形态 → 文本
