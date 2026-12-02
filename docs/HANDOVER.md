@@ -25,7 +25,8 @@
 | **删除安全专项审计**（rootGuard 危险根黑名单 / scope 逃逸校验 / WAL 备份 fail-closed / 进程实时复查 / 注入面盘点） | ✅ | PITFALLS E1-E5 + 测试 T9 四断言 |
 | **v0.6 检索→圈定→处置闭环**（搜索结果按会话勾选/整组全选、待处置栏、跨应用批量焚毁单 `/api/delete-multi` 每组独立守卫、discover 新增 json-array 签名） | ✅ | e2e delete-multi：跨应用批量+假token 400+假app 404+json-array 整文件语义 |
 | **v0.6 深挖轮（删除安全链专项）**：B18 老 schema part 孤儿修复（删除次序铁律）、C22 kind 防护字段全链路打通（server 路由曾丢字段=防线虚设）、C23 缓存作废改以"实际删除发生"为准（拒绝型任务不清缓存）、C24 探针取证纪律、searcher 纯符号查询拒全表扫、e2e 随机端口+taskkill 树杀僵尸治理 | ✅ | T5b/drift e2e/缓存存活共 3 条新回归断言钉死 |
-| 测试基线 | **50/50** | `npm test` |
+| **v0.7 深挖轮 2（资源天花板链）**：shrink 分块（几百 MB 会话不再整表进内存）、export 流式写 + 老/新 schema 列自适应、stdin EPIPE 守卫（worker 早退不再掀翻 server）、jobs 封顶 60 防泄漏 | ✅ | T16 三断言：peek≤60 / shrink 3000/3000 全命中 / export 1+30+3000 行保真 |
+| 测试基线 | **53/53** | `npm test` |
 | GitHub | ✅ | https://github.com/AH23333/SessionClear main 分支（含脱敏提交） |
 | **v0.3 删除前导出**（exporter 四型 + worker export job + CLI export + `/api/export` + UI「导出所选」按钮与焚毁单默认「先导出」） | ✅ | 真机 WorkBuddy 2 会话导出，首行与源字节一致；sidecar manifest 内联 |
 | **v0.3 备份/导出区老化 prune**（只认 `YYYY-MM-DD` 名目录 + PRUNE token + 默认 dry） | ✅ | 真机 prune dry 正确保留当日 |

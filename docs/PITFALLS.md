@@ -69,6 +69,8 @@
 - **C22 防线字段要全链路断言（本轮最重教训）**：delete-multi 的 kind 漂移防护——worker 校验逻辑正确、UI 传了 kind，但 **server 路由组装 spec 时把 kind 丢了** → worker 读 undefined → 校验整体失效且单测全绿（单测直调 worker 绕过了路由）。**处置**：任何"防护字段"必须有 e2e 断言（从入口打到守卫生效点）；本轮的 drift e2e 就是这条断言，它同时揪出了 C23。
 - **C23 缓存失效以"实际发生删除"为准，不以 job 类型为准**：delete-multi done 一律清 scanCache → 但**全组被守卫拒绝**的任务（漂移/进程/selfProtect）没删任何东西也清缓存 → 后续请求 appById 全 404，症状是"守卫生效后功能反而坏"，且排查时被误判成僵尸进程/顺序问题绕了一大圈。**处置**：exit handler 检查 result 里 items/freed>0 才作废。
 - **C24 推理两轮自相矛盾就停手取证**：404 之谜先后怀疑断言顺序、端口僵尸、事件循环竞态，每种理论都只能解释部分证据（GET 200 与 POST NULL 并存）。突破点是**同刻双探针**（背靠背 GET+POST 打同一状态）一次定位"drift 成功、normal 才 404"→ 顺藤摸到 C23。**纪律**：静态推理最多两轮，矛盾即埋探针，让运行时说话；调试用探针取证后当场拆除。
+- **C25 大库读路径的内存纪律三分法**：对数百 MB 会话库（486k part 行）排查发现三类读法必须分开处置——**展示类**（peek）封顶 `limit`（仅取前 N 条）；**估算类**（shrink）分块 `limit/offset` 流式累计；**导出类**（export）必须完整，但用 `openSync('w')`+逐行 `writeSync` 流式落盘，**严禁整表 `.all()` 再 join**（326MB 会话会翻出 600MB+ 峰值）。另：导出查询必须做 part 列自适应（老 schema 只有 message_id、新 schema 有 session_id），单测用新 schema fixture 时老列查询直接报错——列探测要在 query 前，不能事后 catch。
+- **C26 长驻 server 的两个静默杀手**：① `child.stdin` 无 error 监听——worker 早退（语法错/瞬时崩溃）时管道 EPIPE 会**掀翻整个 server**（UI 全挂），必须 `child.stdin.on('error',()=>{})`；② jobs Map 无上限——定时扫描每 30 分钟叠一条，运行数日内存缓涨，封顶 60 条 FIFO。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 
