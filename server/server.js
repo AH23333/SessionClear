@@ -18,7 +18,7 @@ const jobs = new Map();           // id -> {type,state,progress,log,result,error
 
 function newId() { return 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
-function runJob(spec, tag) {
+function spawnWorker(spec, tag) {
   const id = newId();
   const job = { id, ...tag, state: 'running', progress: null, result: null, error: null, log: [] };
   jobs.set(id, job);
@@ -40,8 +40,14 @@ function runJob(spec, tag) {
   });
   child.stderr.on('data', d => { const s = d.toString('utf8'); if (!/ExperimentalWarning|trace-warnings/.test(s) && job.log.length < 200) job.log.push({ ev: 'stderr', text: s.slice(0, 200) }); });
   child.on('exit', code => {
-    busy = false;
     if (job.state === 'running') { job.state = code === 0 ? 'done' : 'error'; if (code !== 0) job.error = 'worker exit ' + code; }
+  });
+  return { job, child };
+}
+function runJob(spec, tag) {
+  const { job, child } = spawnWorker(spec, tag);
+  child.on('exit', () => {
+    busy = false;
     if (job.state === 'done' && tag && tag.cacheScan && job.result) {
       scanCache = { ts: Date.now(), apps: job.result.apps };
       try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(path.join(CACHE, 'scan.json'), JSON.stringify(scanCache)); } catch (e) {}
@@ -49,6 +55,28 @@ function runJob(spec, tag) {
     if (job.state === 'done' && tag && tag.kind === 'delete') scanCache = null; // 删除后缓存作废
   });
   return job;
+}
+// 只读轻量任务（peek）：不占 busy 闸，可与后台扫描并行
+function runJobDetached(spec, tag) {
+  const { job } = spawnWorker(spec, tag);
+  return job;
+}
+
+// ---- 定时扫描 settings ----
+function loadSettings() {
+  try { return { autoScan: false, intervalMin: 30, ...JSON.parse(fs.readFileSync(path.join(CACHE, 'settings.json'), 'utf8')) }; } catch (e) { return { autoScan: false, intervalMin: 30 }; }
+}
+function saveSettings(s) { try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(path.join(CACHE, 'settings.json'), JSON.stringify(s)); } catch (e) {} }
+let scanTimer = null;
+function applyAutoScan() {
+  if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+  const s = loadSettings();
+  if (s.autoScan) {
+    scanTimer = setInterval(() => {
+      if (!busy) { busy = true; runJob({ type: 'scan' }, { kind: 'scan', cacheScan: true }); }
+    }, s.intervalMin * 60000);
+    scanTimer.unref && scanTimer.unref();
+  }
 }
 
 // ---- 路由 ----
@@ -138,6 +166,33 @@ const server = http.createServer(async (req, res) => {
         const job = runJob({ type: 'prune', days: Number(body.days || 7), apply: !!body.apply }, { kind: 'prune' });
         return json(res, 200, { jobId: job.id });
       }
+      if (req.method === 'POST' && (p === '/api/peek' || p === '/api/shrink')) {
+        const body = await readBody(req);
+        const app = appById(body.app);
+        if (!app) return json(res, 404, { error: 'app 不存在或先 scan' });
+        if (busy && p === '/api/shrink') return json(res, 409, { error: 'busy' });
+        const type = p === '/api/peek' ? 'peek' : 'shrink-estimate';
+        if (type === 'peek' && !body.id) return json(res, 400, { error: 'id 必填' });
+        if (type === 'shrink-estimate' && (!Array.isArray(body.ids) || !body.ids.length)) return json(res, 400, { error: 'ids 必填' });
+        // peek 是只读轻量任务，允许与后台扫描并行：直接起独立 worker（不入 busy 闸）
+        if (type === 'peek') {
+          const job = runJobDetached({ type, app, storeIndex: Number(body.store || 0), sessionId: body.id }, { kind: 'peek', app: app.id });
+          return json(res, 200, { jobId: job.id });
+        }
+        busy = true;
+        const job = runJob({ type, app, storeIndex: Number(body.store || 0), ids: body.ids }, { kind: 'shrink' });
+        return json(res, 200, { jobId: job.id });
+      }
+      if (p === '/api/settings' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'GET') return json(res, 200, loadSettings());
+        const body = await readBody(req);
+        const s = loadSettings();
+        if (typeof body.autoScan === 'boolean') s.autoScan = body.autoScan;
+        if (body.intervalMin) s.intervalMin = Math.max(5, Math.min(1440, Number(body.intervalMin)));
+        saveSettings(s);
+        applyAutoScan();
+        return json(res, 200, s);
+      }
       return json(res, 404, { error: 'unknown api' });
     }
     return serveStatic(res, p);
@@ -148,4 +203,5 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('SessionClear UI: http://127.0.0.1:' + PORT);
   console.log('home: ' + (process.env.SESSIONCLEAR_HOME || process.env.USERPROFILE || require('os').homedir()));
   if (!scanCache) { busy = true; runJob({ type: 'scan' }, { kind: 'scan', cacheScan: true }); } // 无缓存才预热扫描
+  applyAutoScan();
 });
