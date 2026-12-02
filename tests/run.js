@@ -244,6 +244,47 @@ ok('json-array 导出：仅选中条目', () => {
   assert.strictEqual(sel[0].chatId, 'c1');
 });
 
+console.log('== T13 预览与瘦身估算 ==');
+const { peekSession } = require(path.join(HERE, 'src', 'peeker.js'));
+const { scanTextForBase64, estimateShrink } = require(path.join(HERE, 'src', 'shrinker.js'));
+ok('peek file-sessions（summary+user 行）', () => {
+  const f = path.join(f1.proj, 'ddd.jsonl');
+  const r = peekSession({ kind: 'file-sessions' }, { id: 'ddd', targets: [f] });
+  assert.ok(r.items.length >= 1, JSON.stringify(r));
+  assert.strictEqual(r.items[0].role, 'user');
+  assert.ok(r.items[0].text.includes('hi'), r.items[0].text);
+});
+ok('peek opencode-db（JSON part 行）', () => {
+  const pdb = path.join(F1, 'peek.db');
+  const d = new DatabaseSync(pdb);
+  d.exec('create table session(id text primary key, time_updated int); create table message(id text primary key, session_id text, data text); create table part(id text primary key, message_id text, session_id text, data text)');
+  d.prepare('insert into session values(?,?)').run('P1', Date.now());
+  d.prepare('insert into message values(?,?,?)').run('pm1', 'P1', '{"role":"user"}');
+  d.prepare('insert into part values(?,?,?,?)').run('pp1', 'pm1', 'P1', JSON.stringify({ type: 'text', role: 'user', text: '预览你好测试' }));
+  d.prepare('insert into part values(?,?,?,?)').run('pp2', 'pm1', 'P1', JSON.stringify({ type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'ls' } } }));
+  d.close();
+  const r = peekSession({ kind: 'opencode-db', dbPath: pdb }, { id: 'P1' });
+  assert.ok(r.items.some(i => i.role === 'user' && i.text === '预览你好测试'), JSON.stringify(r.items));
+  assert.ok(r.items.some(i => i.role === 'tool' && i.text.includes('bash')), JSON.stringify(r.items));
+});
+ok('peek json-array（marscode turns）', () => {
+  const file = path.join(f1.H, '.marsfake', 'chat', 'uid1', 'chat_histories.json');
+  const r = peekSession({ kind: 'json-array' }, { id: 'c1', targets: [file] });
+  assert.ok(r.items.some(i => i.role === 'user' && i.text.includes('冒泡排序')), JSON.stringify(r.items));
+});
+ok('shrink 估算：base64 命中计数', () => {
+  const big = 'A'.repeat(5000);
+  const t = '{"type":"image","data":"' + big + '"} prefix {"data":"' + 'B'.repeat(3000) + '"}';
+  const r = scanTextForBase64(t);
+  assert.strictEqual(r.hits, 2);
+  assert.ok(r.bytes > 8000 && r.bytes < 9000, 'bytes=' + r.bytes);
+  const file = path.join(f1.proj, 'eee.jsonl');
+  const est = estimateShrink({ kind: 'file-sessions' }, [{ id: 'eee', targets: [file] }]);
+  assert.strictEqual(est.reclaimBytes, 0, '无 base64 应为 0');
+  const est2 = estimateShrink({ kind: 'vscdb' }, []);
+  assert.ok(/v0.4|暂无/.test(est2.note), est2.note);
+});
+
 console.log('== T4 文件删除（含备份）==');
 const bk = path.join(F1, 'backup');
 ok('删目标文件与 sidecar，保新，留备份', () => {

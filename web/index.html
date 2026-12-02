@@ -26,6 +26,10 @@
     <div class="stat hl"><span class="stat-num" id="st-size">–</span><span class="stat-cap">档案占用</span></div>
   </div>
   <div class="top-act">
+    <label class="autoscan" title="服务存活期间周期性自动重扫">
+      <input type="checkbox" id="set-autoscan"> ⏱ 定时扫描
+      <select id="set-interval"><option>15</option><option selected>30</option><option>60</option><option>180</option></select> 分钟
+    </label>
     <div class="home-chip" id="home-chip" title="当前解析的用户目录">~</div>
     <button class="btn ghost" id="btn-scan">
       <span class="broom">⟳</span> 重新扫描
@@ -85,6 +89,7 @@
       </div>
       <div class="actionbar hide" id="actionbar">
         <div class="pickinfo">已选定 <b id="pk-n">0</b> 份卷宗 · 预计释放 <b id="pk-b">0 MB</b></div>
+        <button class="btn ghost" id="btn-shrink" title="cc-clean 式字段级瘦身估算：盘点 base64 图片等冗余载荷（只算不删）">🧪 瘦身估算</button>
         <button class="btn export" id="btn-export">📤 导出所选</button>
         <button class="btn burn" id="btn-burn">🔥 开具焚毁单</button>
       </div>
@@ -96,6 +101,19 @@
 <div id="dock" class="hide">
   <div class="dock-head">执 行 记 录 <button id="dock-fold" class="dock-x">—</button></div>
   <div id="dock-list"></div>
+</div>
+
+<!-- 会话内容预览抽屉 -->
+<div id="drawer" class="drawer">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-kicker">会话内容预览 · 只读</div>
+      <div class="drawer-title" id="dr-title">–</div>
+    </div>
+    <button class="drawer-x" id="dr-close">✕</button>
+  </div>
+  <div class="drawer-body" id="dr-body"><div class="dr-note">加载中…</div></div>
+  <div class="drawer-foot">预览取自会话原文前若干条，长文件截断；删除请走焚毁单</div>
 </div>
 
 <!-- 焚毁单 modal -->

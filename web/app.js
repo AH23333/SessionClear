@@ -157,7 +157,7 @@ function renderRows() {
     const box = '<input type="checkbox" class="punch"' + (S.lockNow ? ' disabled title="所在应用进程或存储被锁定"' : '') + (S.picked.has(s.id) ? ' checked' : '') + '>';
     const hot = Date.now() - s.lastMs < 5 * 60000;
     tr.innerHTML = '<td class="col-punch">' + box + '</td>' +
-      '<td><div class="cell-title"><div><div class="sess-name" title="' + esc(s.label) + '">' + (hot ? '<span style="color:var(--flare)" title="5 分钟内仍活跃，删除可能导致该应用当前会话丢失">⚡</span> ' : '') + esc(s.label) + '</div>' +
+      '<td><div class="cell-title"><div><div class="sess-name" data-peek="' + esc(s.id) + '" title="' + esc(s.label) + '">' + (hot ? '<span style="color:var(--flare)" title="5 分钟内仍活跃，删除可能导致该会话丢失">⚡</span> ' : '') + esc(s.label) + '</div>' +
       (s.extra ? '<div class="sess-sub">' + esc(String(s.extra).replace(/^file:/, '')) + '</div>' : '') + '</div></div></td>' +
       '<td class="col-when ' + agoCls(s.lastMs) + '">' + dstr(s.lastMs) + '</td>' +
       '<td class="col-size">' + (s.bytes ? human(s.bytes) : '·') + '</td>';
@@ -165,6 +165,8 @@ function renderRows() {
       if (ev.target.checked) S.picked.add(s.id); else S.picked.delete(s.id);
       tr.classList.toggle('picked', ev.target.checked); updBar();
     });
+    const nm = tr.querySelector('.sess-name');
+    if (nm) nm.addEventListener('click', () => openPeek(s));
     tb.appendChild(tr);
   }
 }
@@ -335,6 +337,59 @@ $('#search').addEventListener('input', e => { S.filter = e.target.value.trim(); 
 $('#btn-scan').addEventListener('click', () => doScan(true));
 $('#btn-burn').addEventListener('click', openSlip);
 $('#dock-fold').addEventListener('click', () => $('#dock-list').classList.toggle('hide'));
+
+// ---- 预览抽屉 ----
+async function openPeek(s) {
+  const dr = $('#drawer');
+  dr.classList.add('open');
+  $('#dr-title').textContent = s.label;
+  $('#dr-body').innerHTML = '<div class="dr-note">开卷中…</div>';
+  try {
+    const { body, code } = await api('/api/peek', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, id: s.id }) });
+    if (code !== 200) throw new Error(body.error || ('HTTP ' + code));
+    const done = await pollJob(body.jobId);
+    const items = (done.result && done.result.items) || [];
+    if (!items.length) { $('#dr-body').innerHTML = '<div class="dr-note">' + (done.result && done.result.err ? '该会话暂无可读正文：' + esc(done.result.err) : '会话为空或正文不落本地（云端型）') + '</div>'; return; }
+    $('#dr-body').innerHTML = items.map(it => {
+      const who = { user: '用户', assistant: '助手', tool: '工具', system: '系统' }[it.role] || it.role;
+      return '<div class="bub ' + it.role + '"><span class="who">' + who + '</span>' + esc(it.text) + '</div>';
+    }).join('');
+  } catch (e) {
+    $('#dr-body').innerHTML = '<div class="dr-note">预览失败：' + esc(e.message) + '</div>';
+  }
+}
+$('#dr-close').addEventListener('click', () => $('#drawer').classList.remove('open'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#drawer').classList.remove('open'); });
+
+// ---- 瘦身估算 ----
+$('#btn-shrink').addEventListener('click', async () => {
+  const ids = [...S.picked];
+  if (!ids.length) return;
+  toast('瘦身估算中（只读盘点 base64 载荷）…');
+  try {
+    const { body, code } = await api('/api/shrink', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, ids }) });
+    if (code !== 200) throw new Error(body.error || ('HTTP ' + code));
+    const done = await pollJob(body.jobId);
+    const r = done.result || {};
+    toast('瘦身估算：' + ids.length + ' 会话中冗余 base64 载荷 ≈ ' + human(r.reclaimBytes || 0) + (r.detail && r.detail.hits ? '（' + r.detail.hits + ' 处）' : '') + ' —— 实际瘦身未启用');
+  } catch (e) { toast('估算失败：' + e.message); }
+});
+
+// ---- 定时扫描 settings ----
+(async () => {
+  try {
+    const { body } = await api('/api/settings');
+    $('#set-autoscan').checked = !!body.autoScan;
+    $('#set-interval').value = String(body.intervalMin || 30);
+  } catch (e) {}
+})();
+$('#set-autoscan').addEventListener('change', async e => {
+  await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoScan: e.target.checked, intervalMin: Number($('#set-interval').value) }) });
+  toast(e.target.checked ? '定时扫描已开启（服务存活期间生效）' : '定时扫描已关闭');
+});
+$('#set-interval').addEventListener('change', async e => {
+  await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoScan: $('#set-autoscan').checked, intervalMin: Number(e.target.value) }) });
+});
 
 // ---- boot ----
 doScan(false);

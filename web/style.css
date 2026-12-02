@@ -192,5 +192,29 @@ input[type=checkbox].punch:disabled{opacity:.3;cursor:not-allowed}
 @media (max-width:1080px){
   #stage{grid-template-columns:1fr}
   #top{flex-wrap:wrap}
+  #cabinet{order:2}
+  #ledger{order:1}
   .spine-holes{display:none}
 }
+
+/* ---------- 预览抽屉 ---------- */
+.drawer{position:fixed;top:0;right:-560px;width:min(540px,92vw);height:100vh;background:#141a20f7;border-left:1px solid var(--line2);z-index:70;transition:right .32s cubic-bezier(.2,.9,.3,1);display:flex;flex-direction:column;box-shadow:-20px 0 60px #000a;backdrop-filter:blur(12px)}
+.drawer.open{right:0}
+.drawer-head{display:flex;align-items:flex-start;justify-content:space-between;padding:18px 22px 12px;border-bottom:1px solid var(--line)}
+.drawer-kicker{font-size:10px;letter-spacing:.35em;color:var(--gold)}
+.drawer-title{font-family:var(--serif);font-size:17px;margin-top:6px;line-height:1.45}
+.drawer-x{background:none;border:1px solid var(--line2);color:var(--tx2);border-radius:7px;width:30px;height:30px;cursor:pointer}
+.drawer-x:hover{color:var(--tx);border-color:var(--tx3)}
+.drawer-body{flex:1;overflow:auto;padding:16px 20px;display:flex;flex-direction:column;gap:10px}
+.drawer-foot{padding:10px 20px;font-size:11px;color:var(--tx3);border-top:1px solid var(--line)}
+.dr-note{color:var(--tx3);text-align:center;padding:30px 0;font-size:13px}
+.bub{max-width:88%;padding:9px 13px;border-radius:11px;font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.bub.user{align-self:flex-end;background:#243040;border:1px solid #35507055;color:#cfe2ff}
+.bub.assistant{align-self:flex-start;background:#1d2429;border:1px solid var(--line);color:var(--tx)}
+.bub.system{align-self:center;background:none;border:1px dashed var(--line2);color:var(--tx3);font-size:11.5px}
+.bub.tool{align-self:flex-start;background:#1a2226;border:1px solid #2e3a42;color:var(--steel);font-family:var(--mono);font-size:11px}
+.bub .who{display:block;font-size:9.5px;letter-spacing:.25em;color:var(--tx3);margin-bottom:4px}
+.sess-name{cursor:pointer}
+.sess-name:hover{color:var(--flare2)}
+.autoscan{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);cursor:pointer;user-select:none}
+.autoscan select{background:var(--panel);color:var(--tx);border:1px solid var(--line2);border-radius:6px;padding:3px 6px;font-size:11px}
