@@ -53,6 +53,8 @@
 - **C10 `j.sessions || j.entries || ...` 的数组原型遮蔽**：value 解析出**数组**时，`j.entries` 命中的是 `Array.prototype.entries` 方法（truthy！），`.slice` 当场炸且被 catch 静默吞——**必须先 `Array.isArray(j)` 分支**，再摸属性。
 - **C11 层级结构用通配展开而不是加深枚举**：dsh 是 `sessions/<工作区>/<会话uuid>/`、marscode 是 `chat/<uid>/*.json`——两层结构若让 dir 适配器加深递归会把工作区当成会话；正确姿势=注册路径写单层 `*`（`{HOME}/.dsh/sessions/*`），resolvePaths 展开后每根仍按一层枚举。
 - **C12 空占位目录不算会话**：`sessions/v1` 这类版本壳目录 files=0，dir 枚举须过滤否则 UI 出无意义条目。
+- **C13 测试顺序耦合**：导出断言（T10）排在删除断言（T4）之后必红——T4 已把 fixture 会话删了。**处置**：只读/导出类断言必须放在破坏性删除断言之前（或独立重建 fixture）。
+- **C14 CJS 测试文件里写 top-level await**：spawn worker 的 prune 测试最初用 `await okAsync(...)` 直接 SyntaxError（tests 是 CommonJS）。**处置**：spawnSync 同步断言即可；异步项统一收进 awaitMain。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 

@@ -58,7 +58,9 @@ flowchart LR
 ## 4. 接口
 
 ### CLI（既有）
-`scan | list | plan | clean` + `--app --keep-last --keep-days --before --backup --yes --force --verbose --home`
+`scan | list | plan | clean | export | prune` + `--app --keep-last --keep-days --before --ids --days --backup --yes --force --verbose --home`
+
+`export`：把选中会话（`--ids` 或 keep 过滤集）导出为可读档案到 `exports/<日期>/<kind-xxxx>/`——file-sessions 复制 jsonl+sidecar manifest，opencode-db 逐会话 dump session/message/part 行，json-array 抽选中条目，目录型整目录复制。只读源数据，**应用运行中也能导**。
 
 ### HTTP（`node server/server.js`，默认 http://127.0.0.1:53129）
 | 方法/路径 | 语义 |
@@ -67,6 +69,8 @@ flowchart LR
 | `POST /api/scan[?quick=1]` | 强制重扫（quick=跳过全量发现器） |
 | `GET /api/sessions?app=&store=` | 异步 job → 轮询取明细 |
 | `POST /api/delete` `{app,store,ids[],backup,force,confirm:"DELETE"}` | 确认 token 不符直接 400 |
+| `POST /api/export` `{app,store,ids[]}` | 只读导出到 exports/，无需 token |
+| `POST /api/prune` `{days,apply,confirm:"PRUNE"}` | 备份/导出区日期目录老化（只认 `YYYY-MM-DD` 名） |
 | `GET /api/jobs/:id` | 进度/结果（phase: backup→rows/files→vacuum） |
 
 单任务串行（VACUUM 26GB 可能数分钟），重活全部丢子进程 worker，HTTP 服务不阻塞。
@@ -98,4 +102,4 @@ A `**/*.jsonl`≥2 → file-sessions（限制采样上限防爆走）；B `*.db`
 - workbuddy `workspace/sessions`（2.4 万小文件 kv）未建模为会话，只暴露 projects——待逆向其会话树语义。
 - vscdb 无法单会话删除（会话在 sqlite kv + 云端）；UI 标「按工作区整删」。
 - 未做定时自动清理（建议先观察一段时间误伤率）。
-- Roadmap（调研驱动）：字段级无损瘦身（cc-clean 式，处理单条大会话内图片/输出）；删除前导出 JSONL 归档；`backups/` 7 天自动老化；DevEco 26GB 库的 VACUUM 磁盘不足时引导分批。
+- Roadmap（调研驱动）：字段级无损瘦身（cc-clean 式，处理单条大会话内图片/输出）——未做；~~删除前导出 JSONL 归档~~ **✅ v0.3 已上线（exporter.js + UI 焚毁单默认勾选先导出）**；~~`backups/`+`exports/` 7 天自动老化~~ **✅ v0.3 prune（日期名目录闸 + PRUNE token）**；DevEco 26GB 库的 VACUUM 磁盘不足时引导分批——未做。

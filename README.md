@@ -14,8 +14,8 @@
 - 📚 **会话可读化**：标题四路提取（元数据库 / jsonl 摘要行 / 事件库首条用户消息 / vscdb 会话索引），拒绝只给你看哈希
 - 🗄️ **五种存储形态统一建模**：文件会话、事件溯源 SQLite、VSCode 工作区缓存、目录会话、json 数组
 - 🖥️ **Web UI**（档案柜 × 焚毁台）+ **CLI** 双入口
-- 🛡️ **七层纵深防御**（见下）
-- 🧪 **30 项 fixture 深度测试**，不碰真实数据即可全链路验证
+- 🛡️ **八层纵深防御**（见下）
+- 🧪 **34 项 fixture 深度测试**，不碰真实数据即可全链路验证
 
 ## 🚀 快速开始
 
@@ -31,6 +31,8 @@ node bin/sessionclear.js scan                       # 全景扫描
 node bin/sessionclear.js list --app devco           # 会话明细
 node bin/sessionclear.js plan --app devco --keep-days 14   # 预览保留计划
 node bin/sessionclear.js clean --app devco --keep-days 14 --yes --backup   # 执行
+node bin/sessionclear.js export --app workbuddy --keep-days 30  # 只导出归档，不删除
+node bin/sessionclear.js prune --days 7                       # 备份/导出区老化预览（--yes 执行）
 
 # 测试（沙盒 fixture，安全）
 npm test
@@ -38,7 +40,7 @@ npm test
 
 非默认用户目录 / 沙盒环境：`--home <路径>` 或环境变量 `SESSIONCLEAR_HOME`；测试缓存隔离用 `SESSIONCLEAR_CACHE`。
 
-## 🛡️ 安全模型：七层纵深防御
+## 🛡️ 安全模型：八层纵深防御
 
 | # | 防线 | 机制 |
 |---|---|---|
@@ -49,6 +51,7 @@ npm test
 | 5 | **进程守卫（实时复查）** | 删除瞬间重查目标应用进程（不用缓存快照）：运行中 → 拒绝写其 SQLite（SQLite 文件锁 + `busy_timeout` 兜底）；工具自身库 `selfProtect` 需显式 `--force` |
 | 6 | **备份 fail-closed** | `--backup` 时 WAL 有 >10MB 未合并写入 → **拒绝执行**（避免不完整备份假安全感）；备份前查磁盘空间，不足即拒绝 |
 | 7 | **VACUUM 空间闸** | 压实前要求目标盘空闲 ≥ 库大小×1.08+300MB，不满足则"只删不压"并明示（绝不写爆磁盘） |
+| 8 | **删除前导出归档** | 焚毁单默认勾选「先导出」：会话原文（jsonl 复制/sidecar manifest/SQLite dump/json 抽取）先落到 `exports/<日期>/` 可读档案再执行删除；导出失败会显示在焚毁日志中（只读源，应用运行中也能导） |
 
 另有：5 分钟内活跃会话 ⚡ 焚毁单警告 · json-array 型"删一条=删整文件"的 `sharedTarget` 显式警告 · 云端同步型软件（豆包/Trae）UI 明示"本地删≠云端删" · 备份保留在 `backups/` 可人工找回 · 全程本地运行不联网。
 
@@ -91,7 +94,7 @@ npm test
 ## 🧪 测试
 
 ```bash
-npm test   # 30 项：五类适配器 × 标题四路 × 计划器 × 级联删除 × VACUUM 空间闸 × rootGuard/scope逃逸/WAL fail-closed × server e2e
+npm test   # 34 项：五类适配器 × 标题四路 × 计划器 × 级联删除 × VACUUM 空间闸 × rootGuard/scope逃逸/WAL fail-closed × 导出三型 × prune worker × server e2e
 ```
 
 全部在 `os.tmpdir()` fixture 内运行，**不触碰真实用户数据**。
