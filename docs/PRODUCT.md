@@ -70,6 +70,9 @@ flowchart LR
 | `GET /api/sessions?app=&store=` | 异步 job → 轮询取明细 |
 | `POST /api/delete` `{app,store,ids[],backup,force,confirm:"DELETE"}` | 确认 token 不符直接 400 |
 | `POST /api/export` `{app,store,ids[]}` | 只读导出到 exports/，无需 token |
+| `POST /api/peek` `{app,store,id}` | 会话内容时间线预览（只读，detached 不占 busy 闸，可与扫描并行） |
+| `POST /api/shrink` `{app,store,ids[]}` | base64/data-URI 冗余载荷估算（只算不写；实际瘦身未启用） |
+| `GET/POST /api/settings` | `{autoScan, intervalMin}` 持久化 `.cache/settings.json`，驱动定时扫描调度 |
 | `POST /api/prune` `{days,apply,confirm:"PRUNE"}` | 备份/导出区日期目录老化（只认 `YYYY-MM-DD` 名） |
 | `GET /api/jobs/:id` | 进度/结果（phase: backup→rows/files→vacuum） |
 

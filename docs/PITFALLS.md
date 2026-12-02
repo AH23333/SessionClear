@@ -17,6 +17,9 @@
 
 ## B. 存储语义类（盘上逆向所得）
 
+- **B16 WorkBuddy user 消息形制**（v0.4 预览轮实测）：content 数组元素 type 是 **`input_text`**（非 `text`）；真实用户输入常被**多段连续** `<system-reminder data-role="...">` 包裹，剥完第一段后面还有 `<user_query>` 包装层——三件套要连环处理（见 C15）。
+- **B17 base64 载荷两形态**：① JSON 字段 `"data":"<2000+>"`；② 文本内嵌 `data:image/png;base64,<2000+>`（截图类）。实测 WorkBuddy 400MB 会话里几乎只有 344B 的 svg 小图标（不计入），**大载荷主要出现在带截图回传的 agent（Loomy/DevEco 的 image part）**——shrinker 两条正则都要有。
+
 - **B1 jsonl 会话 ≠ 单文件**：Qoder/WorkBuddy 有 `<uuid>.jsonl` + 同名 `<uuid>/` sidecar 目录（subagents 等）。只删文件会留尸；**targets 成对删**。
 - **B2 WorkBuddy 是双轨制**：`projects/*.jsonl`（正文）+ `workbuddy.db sessions` 表（元数据，**id 与 jsonl 文件名一致**，实测 c1b58b87 对上）。只删文件 UI 会出幽灵条目 → 删除须级联（`metaRows`）。
 - **B3 WorkBuddy `sessions/` 空壳**：顶层 `sessions/` 目录 0 文件，真会话在 `projects/` 和 `workspace/sessions/`（后者 24.5k 子文件，非会话语义，暂不入删除面）。
@@ -55,6 +58,8 @@
 - **C12 空占位目录不算会话**：`sessions/v1` 这类版本壳目录 files=0，dir 枚举须过滤否则 UI 出无意义条目。
 - **C13 测试顺序耦合**：导出断言（T10）排在删除断言（T4）之后必红——T4 已把 fixture 会话删了。**处置**：只读/导出类断言必须放在破坏性删除断言之前（或独立重建 fixture）。
 - **C14 CJS 测试文件里写 top-level await**：spawn worker 的 prune 测试最初用 `await okAsync(...)` 直接 SyntaxError（tests 是 CommonJS）。**处置**：spawnSync 同步断言即可；异步项统一收进 awaitMain。
+- **C15 `^` 锚定正则 + g 修饰符只剥第一段**：多段连续注入块用 `s.replace(/^<tag[\s\S]*?<\/tag>/gi,'')` 只会剥掉开头一段（后续段不在 `^` 位）。**处置**：循环 match-slice 直到不再以注入块开头；段间换行要 `^\s*<` 容忍；测试断言用**双段+包装**真实形制（首次修复就栽在漏了前导 \n）。
+- **C16 try 块内 const 出块不可见**：`try{ const buf=... }catch{}; for(buf...)` 报 buf is not defined——peeker 首版踩中。**处置**：跨块使用的变量一律在 try 外 `let` 声明；断言测试覆盖"文件存在且正常读取"主路径才能暴露这类问题。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 

@@ -23,11 +23,14 @@
 | server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
 | web UI | ✅ | 浏览器实测 |
 | **删除安全专项审计**（rootGuard 危险根黑名单 / scope 逃逸校验 / WAL 备份 fail-closed / 进程实时复查 / 注入面盘点） | ✅ | PITFALLS E1-E5 + 测试 T9 四断言 |
-| 测试基线 | **35/35** | `npm test`（4 项护栏断言 + 导出三型 + prune worker + into-swap） |
+| 测试基线 | **40/40** | `npm test`（护栏断言 + 导出三型 + prune worker + into-swap + 预览/瘦身估算） |
 | GitHub | ✅ | https://github.com/AH23333/SessionClear main 分支（含脱敏提交） |
 | **v0.3 删除前导出**（exporter 四型 + worker export job + CLI export + `/api/export` + UI「导出所选」按钮与焚毁单默认「先导出」） | ✅ | 真机 WorkBuddy 2 会话导出，首行与源字节一致；sidecar manifest 内联 |
 | **v0.3 备份/导出区老化 prune**（只认 `YYYY-MM-DD` 名目录 + PRUNE token + 默认 dry） | ✅ | 真机 prune dry 正确保留当日 |
 | **v0.3 VACUUM into-swap 异盘换轨**（原盘空间不足→VACUUM INTO 空闲盘临时文件→rename/copy/drop 崩溃安全换轨；`SESSIONCLEAR_VAC_TMP` 可指定） | ✅ | 测试 T12 mock 空间不足验证；T6 原"只删不压"路径仍绿 |
+| **v0.4 会话内容预览抽屉**（peeker 五类提取；UI 点标题开侧滑气泡时间线；多段 system-reminder 循环剥离 + user_query 解套） | ✅ | 真机 WorkBuddy 会话预览 45 条消息；T13 断言 |
+| **v0.4 定时自动扫描**（/api/settings 持久化 + UI 顶栏开关 15/30/60/180min） | ✅ | 真机开关读写回验 |
+| **v0.4 瘦身估算（只算不删）**（JSON base64 字段 + data URI 双形态 ≥2000 阈值；实际瘦身写操作**未启用**，等用户拍板） | ✅ | 真机 WorkBuddy 400MB 普查判 0（仅 svg 小图标）；T13 阈值断言 |
 
 提交历史（`git log --oneline` 现读为准，共 19+）：骨架→CLI→发现器→worker+server→UI→修复批→标题一轮→注册表 35 款→vscdb 过滤/dsh/marscode 二轮。
 
