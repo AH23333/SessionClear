@@ -116,6 +116,36 @@ async function run() {
       if (out.metaRows) out.rows = { 'meta-sessions': out.metaRows };
     }
     S({ ev: 'result', data: out });
+  } else if (job.type === 'export') {
+    const app = job.app;
+    const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
+    const info = storeInfoOf(app, storeDef);
+    const idset = new Set(job.ids);
+    const drop = info.sessions.filter(s => idset.has(s.id));
+    if (!drop.length) { S({ ev: 'result', data: { count: 0, bytes: 0, note: '无匹配会话' } }); return; }
+    const { exportSessions } = require('./exporter.js');
+    const baseDir = job.dest || path.join(HERE, 'exports');
+    const r = exportSessions(info, drop, baseDir);
+    S({ ev: 'result', data: { destDir: r.destDir, count: r.files.length, bytes: r.bytes, files: r.files.map(f => ({ id: f.id, file: path.relative(r.destDir, f.file) })) } });
+  } else if (job.type === 'prune') {
+    const days = Number(job.days || 7);
+    const cutoff = Date.now() - days * 86400000;
+    const results = [];
+    for (const sub of ['backups', 'exports']) {
+      const base = path.join(HERE, sub);
+      if (!fs.existsSync(base)) continue;
+      for (const d of fs.readdirSync(base)) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); // 只认日期名目录，别的绝不碰
+        if (!m) continue;
+        const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+        const full = path.join(base, d);
+        if (t < cutoff) {
+          if (job.apply) fs.rmSync(full, { recursive: true, force: true });
+          results.push({ dir: full, ageDays: Math.round((Date.now() - t) / 86400000), removed: !!job.apply });
+        } else results.push({ dir: full, ageDays: Math.round((Date.now() - t) / 86400000), keep: true });
+      }
+    }
+    S({ ev: 'result', data: { results } });
   } else S({ ev: 'error', message: 'unknown job ' + job.type });
 }
 run().catch(e => S({ ev: 'error', message: String(e && e.message || e).slice(0, 300) }));

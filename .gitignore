@@ -2,6 +2,12 @@
 node_modules/
 .cache/
 backups/
+exports/
 apps.auto.json
 *.log
 _probe*
+_titles*
+_dbg*
+_h5*
+_verify*
+_snap*

@@ -140,6 +140,53 @@ function cmdClean(apps, opt) {
   for (const d of done) console.log('  ' + String(d[0]).padEnd(38) + ' 会话/项=' + d[1] + '  回收=' + humanBytes(d[2]) + (d[3] ? '  ' + d[3] : ''));
 }
 
+// ============ export ============
+function cmdExport(apps, opt) {
+  if (!opt.app) { console.log('请指定 --app'); process.exit(1); }
+  if (!opt.keepLast && !opt.keepDays && !opt.before && !opt.ids) { console.log('导出需要选择集: --ids a,b 或 keep 过滤条件（等同 plan 的删除集）'); process.exit(1); }
+  const { exportSessions } = require('./exporter.js');
+  const baseDir = path.join(HERE, 'exports');
+  if (opt.ids) {
+    const idset = new Set(String(opt.ids).split(','));
+    for (const a of apps) for (let si = 0; si < a.stores.length; si++) {
+      const info = scanStore(a.stores[si].path ? a.stores[si] : a.stores[si]);
+      const drop = info.sessions.filter(s => idset.has(s.id));
+      if (drop.length) { const r = exportSessions(info, drop, baseDir); console.log('导出 ' + r.files.length + ' 会话 -> ' + r.destDir); }
+    }
+    return;
+  }
+  const plans = makePlan(apps, opt);
+  for (const p of plans) {
+    if (!p.drop.length) continue;
+    const r = exportSessions(p.info, p.drop, baseDir);
+    console.log('[' + p.app.id + '] ' + p.store.kind + ' 导出 ' + r.files.length + ' 会话（' + humanBytes(r.bytes) + '）-> ' + r.destDir);
+  }
+}
+
+// ============ prune ============
+function cmdPrune(opt) {
+  const days = Number(opt.days || 7);
+  const cutoff = Date.now() - days * 86400000;
+  let n = 0;
+  for (const sub of ['backups', 'exports']) {
+    const base = path.join(HERE, sub);
+    if (!fs.existsSync(base)) { console.log('无 ' + sub + ' 目录'); continue; }
+    for (const d of fs.readdirSync(base)) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+      if (!m) { console.log('  跳过非日期名目录: ' + d); continue; }
+      const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const full = path.join(base, d);
+      if (t < cutoff) {
+        const age = Math.round((Date.now() - t) / 86400000);
+        if (opt.yes) { fs.rmSync(full, { recursive: true, force: true }); console.log('  已清理: ' + full + ' (' + age + ' 天前)'); }
+        else console.log('  待清理: ' + full + ' (' + age + ' 天前) —— 加 --yes 执行');
+        n++;
+      } else console.log('  保留: ' + full + ' (' + Math.round((Date.now() - t) / 86400000) + ' 天内)');
+    }
+  }
+  if (!opt.yes && n) console.log('\n预览 ' + n + ' 个过期目录，确认后追加 --yes');
+}
+
 // ============ main ============
 function main() {
   const argv = process.argv.slice(2);
@@ -154,14 +201,18 @@ function main() {
     force: !!arg(argv, 'force'),
     verbose: !!arg(argv, 'verbose') || !!arg(argv, 'v'),
     limit: Number(arg(argv, 'limit', 0)) || 0,
+    ids: arg(argv, 'ids'),
+    days: arg(argv, 'days'),
   };
   const apps = pickApps(opt.app) || [];
-  if (!apps.length && cmd !== 'scan') { console.log('未知 --app: ' + opt.app + '（用 scan 查看可用 id）'); process.exit(1); }
+  if (!apps.length && cmd !== 'scan' && cmd !== 'prune') { console.log('未知 --app: ' + opt.app + '（用 scan 查看可用 id）'); process.exit(1); }
   switch (cmd) {
     case 'scan': cmdScan(REG.apps, opt); break;
     case 'list': cmdList(REG.apps, opt); break;
     case 'plan': cmdPlan(pickApps(opt.app) || REG.apps, opt); break;
     case 'clean': cmdClean(pickApps(opt.app) || REG.apps, opt); break;
+    case 'export': cmdExport(pickApps(opt.app) || REG.apps, opt); break;
+    case 'prune': cmdPrune(opt); break;
     default:
       console.log('SessionClear — AI agent 会话清理\n命令: scan | list | plan | clean\n常用参数: --app <id> --keep-last <N> --keep-days <N> --before <YYYY-MM-DD> [--backup] [--yes] [--force] [--verbose]\n注册表: apps.json');
   }
