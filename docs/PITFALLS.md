@@ -60,6 +60,9 @@
 - **C14 CJS 测试文件里写 top-level await**：spawn worker 的 prune 测试最初用 `await okAsync(...)` 直接 SyntaxError（tests 是 CommonJS）。**处置**：spawnSync 同步断言即可；异步项统一收进 awaitMain。
 - **C15 `^` 锚定正则 + g 修饰符只剥第一段**：多段连续注入块用 `s.replace(/^<tag[\s\S]*?<\/tag>/gi,'')` 只会剥掉开头一段（后续段不在 `^` 位）。**处置**：循环 match-slice 直到不再以注入块开头；段间换行要 `^\s*<` 容忍；测试断言用**双段+包装**真实形制（首次修复就栽在漏了前导 \n）。
 - **C16 try 块内 const 出块不可见**：`try{ const buf=... }catch{}; for(buf...)` 报 buf is not defined——peeker 首版踩中。**处置**：跨块使用的变量一律在 try 外 `let` 声明；断言测试覆盖"文件存在且正常读取"主路径才能暴露这类问题。
+- **C17 spawn 子进程 argv 传大 JSON 撞 ENAMETOOLONG**：全局搜索把 36 个 app 的元数据（含 def）`JSON.stringify` 塞进 `spawn` 参数，超 Windows 32K 命令行上限——且 spawn 无 error 监听时故障静默、job 假 done。**处置**：spec 一律走 **stdin**（worker `fs.readFileSync(0)`，argv 保留兼容手调）；server 加 `child.on('error')` 显式置错。
+- **C18 SQL 别名连写非法**：`select '' as title ttl` 在缺列分支报 `near "ttl": syntax error`——`expr AS 别名` 只能一个别名。缺列兜底直接写 `'' as ttl`，有列写 `title as ttl`。单测必须覆盖"列不存在"分支才暴露。
+- **C19 测试里 fetch 解构 `{ body }` 拿到的是流**：`const { body } = await fetch(...)` 中 body 是 ReadableStream 不是 JSON，`body.jobId` undefined → 断言消息 `JSON.stringify(stream)` 打成 `{}` 极具迷惑性（看起来像服务端返回空对象）。**处置**：API 调用统一走带 `.json()` 的 jget/jpost 助手。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 

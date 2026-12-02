@@ -23,7 +23,7 @@
 | server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
 | web UI | ✅ | 浏览器实测 |
 | **删除安全专项审计**（rootGuard 危险根黑名单 / scope 逃逸校验 / WAL 备份 fail-closed / 进程实时复查 / 注入面盘点） | ✅ | PITFALLS E1-E5 + 测试 T9 四断言 |
-| 测试基线 | **40/40** | `npm test`（护栏断言 + 导出三型 + prune worker + into-swap + 预览/瘦身估算） |
+| 测试基线 | **47/47** | `npm test`（护栏 + 导出三型 + prune + into-swap + 预览/瘦身 + 检索六断言 + e2e search） |
 | GitHub | ✅ | https://github.com/AH23333/SessionClear main 分支（含脱敏提交） |
 | **v0.3 删除前导出**（exporter 四型 + worker export job + CLI export + `/api/export` + UI「导出所选」按钮与焚毁单默认「先导出」） | ✅ | 真机 WorkBuddy 2 会话导出，首行与源字节一致；sidecar manifest 内联 |
 | **v0.3 备份/导出区老化 prune**（只认 `YYYY-MM-DD` 名目录 + PRUNE token + 默认 dry） | ✅ | 真机 prune dry 正确保留当日 |
@@ -31,6 +31,7 @@
 | **v0.4 会话内容预览抽屉**（peeker 五类提取；UI 点标题开侧滑气泡时间线；多段 system-reminder 循环剥离 + user_query 解套） | ✅ | 真机 WorkBuddy 会话预览 45 条消息；T13 断言 |
 | **v0.4 定时自动扫描**（/api/settings 持久化 + UI 顶栏开关 15/30/60/180min） | ✅ | 真机开关读写回验 |
 | **v0.4 瘦身估算（只算不删）**（JSON base64 字段 + data URI 双形态 ≥2000 阈值；实际瘦身写操作**未启用**，等用户拍板） | ✅ | 真机 WorkBuddy 400MB 普查判 0（仅 svg 小图标）；T13 阈值断言 |
+| **v0.5 跨会话全文检索**（searcher 五类存储 + 扫描预算 8MB/文件、60万行/store、250 命中上限；`/api/search` detached 并行；CLI `search --query`；UI 顶栏搜索框+分组结果面板+关键字高亮+点击直达预览抽屉；job spec 改 stdin 传输修 ENAMETOOLONG） | ✅ | 真机全局搜 'StarMark'：36 应用 1950 会话 37.4s，9 组命中（ZCode39/Loomy32/DevEco27/WB12+9/OpenCode6/Trae1）片段准确 |
 
 提交历史（`git log --oneline` 现读为准，共 19+）：骨架→CLI→发现器→worker+server→UI→修复批→标题一轮→注册表 35 款→vscdb 过滤/dsh/marscode 二轮。
 

@@ -58,7 +58,7 @@ flowchart LR
 ## 4. 接口
 
 ### CLI（既有）
-`scan | list | plan | clean | export | prune` + `--app --keep-last --keep-days --before --ids --days --backup --yes --force --verbose --home`
+`scan | list | plan | clean | export | prune | search` + `--app --keep-last --keep-days --before --ids --days --query --backup --yes --force --verbose --home`
 
 `export`：把选中会话（`--ids` 或 keep 过滤集）导出为可读档案到 `exports/<日期>/<kind-xxxx>/`——file-sessions 复制 jsonl+sidecar manifest，opencode-db 逐会话 dump session/message/part 行，json-array 抽选中条目，目录型整目录复制。只读源数据，**应用运行中也能导**。
 
@@ -71,6 +71,7 @@ flowchart LR
 | `POST /api/delete` `{app,store,ids[],backup,force,confirm:"DELETE"}` | 确认 token 不符直接 400 |
 | `POST /api/export` `{app,store,ids[]}` | 只读导出到 exports/，无需 token |
 | `POST /api/peek` `{app,store,id}` | 会话内容时间线预览（只读，detached 不占 busy 闸，可与扫描并行） |
+| `POST /api/search` `{query, app?}` | 跨会话全文检索（只读，detached；多词 AND，命中=会话×角色×片段，上限 250 处/每会话 3 处，带扫描进度回调） |
 | `POST /api/shrink` `{app,store,ids[]}` | base64/data-URI 冗余载荷估算（只算不写；实际瘦身未启用） |
 | `GET/POST /api/settings` | `{autoScan, intervalMin}` 持久化 `.cache/settings.json`，驱动定时扫描调度 |
 | `POST /api/prune` `{days,apply,confirm:"PRUNE"}` | 备份/导出区日期目录老化（只认 `YYYY-MM-DD` 名） |

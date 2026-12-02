@@ -13,12 +13,13 @@
 - 🔍 **自动识别 35+ 主流 agent 软件**：注册表语义（apps.json）+ 通用签名发现器双轨，装了就能发现，没注册也能识别
 - 📚 **会话可读化**：标题四路提取（元数据库 / jsonl 摘要行 / 事件库首条用户消息 / vscdb 会话索引），拒绝只给你看哈希
 - 💬 **会话内容预览**：点击任意会话标题打开侧滑抽屉，直接看对话气泡时间线（用户/助手/工具分色，五类存储统一支持，纯只读）
+- 🔎 **跨会话全文检索**：顶栏搜索框回车，关键字搜**全部软件会话正文**（多词 AND、片段高亮、按应用分组、点击直达预览）——真机实测 36 应用 1950 会话全量检索约 37 秒
 - ⏱ **定时自动扫描**：顶栏开关（15/30/60/180 分钟），服务存活期间周期刷新
 - 🧪 **瘦身估算**：cc-clean 式盘点会话内 base64 图片/截图冗余载荷（当前只算不删，写操作需逐项确认）
 - 🗄️ **五种存储形态统一建模**：文件会话、事件溯源 SQLite、VSCode 工作区缓存、目录会话、json 数组
 - 🖥️ **Web UI**（档案柜 × 焚毁台）+ **CLI** 双入口
 - 🛡️ **八层纵深防御**（见下）
-- 🧪 **40 项 fixture 深度测试**，不碰真实数据即可全链路验证
+- 🧪 **47 项 fixture 深度测试**，不碰真实数据即可全链路验证
 
 ## 🚀 快速开始
 
@@ -35,6 +36,7 @@ node bin/sessionclear.js list --app devco           # 会话明细
 node bin/sessionclear.js plan --app devco --keep-days 14   # 预览保留计划
 node bin/sessionclear.js clean --app devco --keep-days 14 --yes --backup   # 执行
 node bin/sessionclear.js export --app workbuddy --keep-days 30  # 只导出归档，不删除
+node bin/sessionclear.js search --query "关键词"               # 跨会话全文检索（可 --app 缩小）
 node bin/sessionclear.js prune --days 7                       # 备份/导出区老化预览（--yes 执行）
 
 # 测试（沙盒 fixture，安全）
