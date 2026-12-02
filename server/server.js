@@ -55,7 +55,14 @@ function runJob(spec, tag) {
       scanCache = { ts: Date.now(), apps: job.result.apps };
       try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(path.join(CACHE, 'scan.json'), JSON.stringify(scanCache)); } catch (e) {}
     }
-    if (job.state === 'done' && tag && (tag.kind === 'delete' || tag.kind === 'delete-multi')) scanCache = null; // 删除后缓存作废
+    if (job.state === 'done' && tag && (tag.kind === 'delete' || tag.kind === 'delete-multi')) {
+      // 缓存作废以"实际发生删除"为准：被守卫全组拒绝（漂移/进程/selfProtect）的删除任务不动缓存
+      const g = job.result || {};
+      const realDeleted = tag.kind === 'delete'
+        ? ((g.items || 0) > 0 || Object.keys(g.rows || {}).length > 0 || (g.freed || 0) > 0)
+        : (g.groups || []).some(x => (x.items || 0) > 0 || (x.freed || 0) > 0);
+      if (realDeleted) scanCache = null;
+    }
   });
   return job;
 }
@@ -215,7 +222,7 @@ const server = http.createServer(async (req, res) => {
           const app = appById(g.appId);
           if (!app) return json(res, 404, { error: 'app 不存在: ' + g.appId });
           if (!Array.isArray(g.ids) || !g.ids.length) return json(res, 400, { error: '每组 ids 必填' });
-          apps.push({ app, store: Number(g.store || 0), ids: g.ids });
+          apps.push({ app, store: Number(g.store || 0), kind: g.kind, ids: g.ids });
         }
         if (busy) return json(res, 409, { error: 'busy', message: '有任务在跑' });
         busy = true;
@@ -228,6 +235,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { return json(res, 500, { error: e.message.slice(0, 200) }); }
 });
 
+server.on('error', e => { console.error('[SessionClear] server error: ' + e.message + (e.code === 'EADDRINUSE' ? ' —— 端口被占用，可能已有实例在跑（先关掉旧进程或换 SESSIONCLEAR_PORT）' : '')); process.exit(1); });
 server.listen(PORT, '127.0.0.1', () => {
   console.log('SessionClear UI: http://127.0.0.1:' + PORT);
   console.log('home: ' + (process.env.SESSIONCLEAR_HOME || process.env.USERPROFILE || require('os').homedir()));

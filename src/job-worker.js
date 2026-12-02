@@ -197,6 +197,8 @@ async function run() {
       if (storeDef.selfProtect && !job.force) { out.push({ app: app.id, skipped: 'selfProtect 存储' }); continue; }
       let info;
       try { info = storeInfoOf(app, storeDef); } catch (e) { out.push({ app: app.id, skipped: '扫描失败 ' + e.message.slice(0, 60) }); continue; }
+      // 存储形态漂移防护：UI 圈定时的 kind 与当前扫描结果不符（缓存已重建/索引变化）→ 拒绝本组
+      if (g.kind && info.kind !== g.kind) { out.push({ app: app.id, appName: app.name, skipped: '存储已漂移（期望 ' + g.kind + '，现为 ' + info.kind + '），拒绝删除，请重新检索圈定' }); continue; }
       const idset = new Set(g.ids);
       const drop = info.sessions.filter(s => idset.has(s.id));
       if (!drop.length) { out.push({ app: app.id, items: 0, note: '无匹配会话（可能已删）' }); continue; }
