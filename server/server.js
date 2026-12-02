@@ -17,15 +17,20 @@ let busy = false;                 // 同时只允许一个重任务（VACUUM 独
 const jobs = new Map();           // id -> {type,state,progress,log,result,error}
 
 function newId() { return 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+// jobs 容量封顶：常驻 server + 定时扫描会无限累积任务记录（内存泄漏）
+const JOBS_CAP = 60;
+function capJobs() { while (jobs.size > JOBS_CAP) jobs.delete(jobs.keys().next().value); }
 
 function spawnWorker(spec, tag) {
   const id = newId();
   const job = { id, ...tag, state: 'running', progress: null, result: null, error: null, log: [] };
   jobs.set(id, job);
+  capJobs();
   // spec 走 stdin（argv 传大 JSON 会撞 Windows 32K 命令行上限 ENAMETOOLONG）
   const child = spawn(process.execPath, [WORKER], {
     env: process.env, windowsHide: true, cwd: HERE,
   });
+  child.stdin.on('error', () => {}); // worker 早退时 EPIPE 不得掀翻 server
   child.stdin.end(JSON.stringify(spec));
   child.on('error', e => { job.state = 'error'; job.error = 'spawn failed: ' + e.message; });
   let buf = '';
