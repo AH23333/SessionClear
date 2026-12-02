@@ -303,7 +303,7 @@ function scanOpencodeDb(store) {
       } catch (e) { /* 无 message/part 结构则跳过 */ }
       // 泛型标题判定：同一 title 占比>60% 且会话数>=10
       const hasDir = cols.includes('directory');
-      const rows = db.prepare('select id,' + tcol + ' t,' + (hasTitle ? 'title' : "'' as title") + ' ttl' + (hasDir ? ', directory' : ", '' as directory") + ' from session').all();
+      const rows = db.prepare('select id,' + tcol + ' t,' + (hasTitle ? 'title as ttl' : "'' as ttl") + (hasDir ? ', directory' : ", '' as directory") + ' from session').all();
       const freq = {};
       for (const r of rows) { const t = String(r.ttl || '').trim(); if (t) freq[t] = (freq[t] || 0) + 1; }
       const generic = new Set(Object.entries(freq).filter(([, c]) => rows.length >= 10 && c / rows.length > 0.6).map(([t]) => t));
