@@ -254,6 +254,12 @@ ok('peek file-sessions（summary+user 行）', () => {
   assert.strictEqual(r.items[0].role, 'user');
   assert.ok(r.items[0].text.includes('hi'), r.items[0].text);
 });
+ok('peek 多段 system-reminder 连续剥离', () => {
+  const f2x = path.join(F1, 'multi-reminder.jsonl');
+  fs.writeFileSync(f2x, JSON.stringify({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<system-reminder data-role="user-context">\n<user_info>OS: win32</user_info>\n</system-reminder>\n<system-reminder data-role="additional-data">\n<current_time>Mon</current_time>\n</system-reminder>\n真实指令内容在这里' }] }) + '\n');
+  const r = peekSession({ kind: 'file-sessions' }, { id: 'x', targets: [f2x] });
+  assert.strictEqual(r.items[0].text, '真实指令内容在这里', JSON.stringify(r.items[0]));
+});
 ok('peek opencode-db（JSON part 行）', () => {
   const pdb = path.join(F1, 'peek.db');
   const d = new DatabaseSync(pdb);

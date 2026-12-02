@@ -13,7 +13,13 @@ function clip(s) { s = String(s == null ? '' : s).replace(/\r/g, '').trim(); ret
 function stripTags(s) { return String(s || '').replace(/<[^>]{0,200}>/g, '').trim(); }
 function cleanUserText(s) {
   s = String(s || '');
-  s = s.replace(/^<(system-reminder|system|environment|user-instructions|environment_context)[^>]*>[\s\S]*?<\/\1>\s*/gi, '');
+  // 连续多段注入块（system-reminder 等）逐段剥离，露出真实用户输入
+  for (let guard = 0; guard < 12; guard++) {
+    const m = s.match(/^\s*<(system-reminder|system|environment|user-instructions|environment_context)[^>]*>[\s\S]*?<\/\1>/i);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  s = s.replace(/^\s+/, '');
   return clip(s);
 }
 // content 多形态 → 文本
