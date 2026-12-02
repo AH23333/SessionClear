@@ -493,18 +493,45 @@ console.log('== T12 VACUUM INTO 换轨（空间不足 fallback）==');
   delete process.env.SESSIONCLEAR_VAC_TMP;
 }
 
+console.log('== T5b 老 schema 删除次序（孤儿防御）==');
+ok('part 无 session_id 列时删除旧会话不留孤儿 part', () => {
+  const odb = path.join(F1, 'oldschema.db');
+  const d = new DatabaseSync(odb);
+  d.exec('create table session(id text primary key, time_updated int); create table message(id text primary key, session_id text); create table part(id text primary key, message_id text, data text)');
+  d.prepare('insert into session values(?,?)').run('OS_old', Date.now() - 90 * DAY);
+  d.prepare('insert into session values(?,?)').run('OS_new', Date.now());
+  d.prepare('insert into message values(?,?)').run('om1', 'OS_old');
+  d.prepare('insert into message values(?,?)').run('om2', 'OS_new');
+  d.prepare('insert into part values(?,?,?)').run('op1', 'om1', 'x'.repeat(100));
+  d.prepare('insert into part values(?,?,?)').run('op2', 'om2', 'x'.repeat(100));
+  d.close();
+  const r = cleanOpencodeDb({ dbPath: odb, vacuum: false }, [{ id: 'OS_old' }], true, null);
+  const chk = new DatabaseSync(odb, { readOnly: true });
+  assert.strictEqual(chk.prepare('select count(*) c from session').get().c, 1);
+  assert.strictEqual(chk.prepare('select count(*) c from message').get().c, 1);
+  assert.strictEqual(chk.prepare('select count(*) c from part').get().c, 1, 'part 孤儿必须被级联删除（删除次序回归）');
+  chk.close();
+});
+ok('searcher 纯符号查询拒绝全表扫', () => {
+  const info = scanStore({ kind: 'opencode-db', path: path.join(F1, 'peek.db') });
+  const bag = searchStore(info, '%%%');
+  assert.ok(bag.hits.length === 0 && bag.err, JSON.stringify(bag));
+});
+
 // ================= e2e server phase =================
 console.log('== T8 server e2e ==');
 awaitMain();
 async function awaitMain() {
   const F2 = path.join(os.tmpdir(), 'sc-test2-' + Date.now());
   const f2 = buildFixture(F2);
-  const PORT = 53987;
+  const PORT = 53900 + (Date.now() % 900); // 随机端口，避开上一轮可能未死透的固定端口僵尸
   const child = spawn(process.execPath, [path.join(HERE, 'server', 'server.js')], {
     env: { ...process.env, SESSIONCLEAR_HOME: f2.H, SESSIONCLEAR_PORT: String(PORT), SESSIONCLEAR_CACHE: path.join(F2, 'cache') },
     windowsHide: true, cwd: HERE,
   });
   let eout = ''; child.stderr.on('data', d => { eout += d; });
+  // 端口占用快速排雷：3 秒内 server 必须能应答，否则明确报僵尸占用
+  await new Promise(r => setTimeout(r, 1500));
   const base = 'http://127.0.0.1:' + PORT;
   async function jget(u) {
     for (let k = 0; k < 100; k++) {
@@ -569,6 +596,15 @@ async function awaitMain() {
       // 假 app → 404
       const fake = await jpost('/api/delete-multi', { groups: [{ appId: 'no-such-app', store: 0, ids: ['x'] }], confirm: 'DELETE' });
       assert.strictEqual(fake.code, 404, 'fake app should 404');
+      // kind 漂移防护（须在正常删除前）：期望 vscdb 实为 file-sessions → 拒绝且缓存保持有效
+      const drift = await jpost('/api/delete-multi', { groups: [{ appId: 'auto:.fakesess', store: 0, kind: 'vscdb', ids: ['ccc'] }], confirm: 'DELETE' });
+      assert.strictEqual(drift.code, 200, JSON.stringify(drift.body));
+      const dj = await poll(drift.body.jobId);
+      assert.ok(dj.result.groups.some(g => g.skipped && /漂移/.test(g.skipped)), JSON.stringify(dj.result.groups));
+      assert.ok(fs.existsSync(path.join(f2.proj, 'ccc.jsonl')), '漂移拒绝后 ccc 必须完好');
+      // 回归断言：全组被拒的删除任务不得作废 overview 缓存
+      const ovAfterDrift = await jget('/api/overview');
+      assert.strictEqual(ovAfterDrift.code, 200, '拒绝型 delete-multi 不应清缓存，实际 code=' + ovAfterDrift.code);
       // 正常：删 fakesess 两条 + marsfake 一条（json-array 整文件）
       const r = await jpost('/api/delete-multi', { groups: [
         { appId: 'auto:.fakesess', store: 0, ids: ['aaa', 'bbb'] },
@@ -627,8 +663,8 @@ async function awaitMain() {
       assert.ok(code === 200 || code === 202);
     });
   } finally {
-    child.kill('SIGTERM');
-    try { child.kill(); } catch (e) {}
+    // Windows 下 SIGTERM 不可靠：用 taskkill /T /F 连 worker 一起断根，防僵尸 server 占端口
+    try { require('child_process').execSync('taskkill /T /F /PID ' + child.pid, { windowsHide: true }); } catch (e) {}
   }
   // ================= cleanup + summary =================
   fs.rmSync(F1, { recursive: true, force: true });
