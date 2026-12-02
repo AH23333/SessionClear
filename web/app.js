@@ -33,7 +33,7 @@ async function waitForOverview(rounds = 60) {
 }
 
 // ---- state ----
-const S = { apps: [], maxBytes: 1, app: null, store: 0, sessions: [], picked: new Set(), filter: '', jobs: [] };
+const S = { apps: [], maxBytes: 1, app: null, store: 0, sessions: [], picked: new Set(), pending: new Map(), filter: '', jobs: [], lastSearchQ: '' };
 
 // ---- rail ----
 function renderRail() {
@@ -203,32 +203,51 @@ function dockFail(kind, msg) { const row = $('#dj-' + kind); if (!row) return; r
 function kinds(k) { return k === 'scan' ? '扫描' : k; }
 
 // ---- burn slip ----
-function openSlip() {
+function buildSlipGroups() {
+  if (S.pending.size) {
+    const byKey = new Map();
+    for (const v of S.pending.values()) {
+      const k = v.appId + '|' + v.store;
+      if (!byKey.has(k)) byKey.set(k, { appId: v.appId, appName: v.appName, store: v.store, sessions: [] });
+      byKey.get(k).sessions.push(v);
+    }
+    return [...byKey.values()];
+  }
   const picked = S.sessions.filter(s => S.picked.has(s.id));
-  if (!picked.length) return;
-  const bytes = picked.reduce((x, s) => x + s.bytes, 0);
-  const st = S.app.stores[S.store];
+  if (!picked.length || !S.app) return [];
+  return [{ appId: S.app.id, appName: S.app.name, store: S.store, sessions: picked }];
+}
+function openSlip() {
+  const groups = buildSlipGroups();
+  if (!groups.length) return;
+  S.slipGroups = groups;
+  const all = groups.flatMap(g => g.sessions);
+  const bytes = all.reduce((x, s) => x + (s.bytes || 0), 0);
   $('#slip-no').textContent = String(Math.floor(Math.random() * 900000) + 100000);
-  $('#slip-app').textContent = S.app.name;
-  $('#slip-store').textContent = st.kind + ' — ' + (st.path || st.rawPath);
-  $('#slip-sum').textContent = picked.length + ' 份 · ' + (bytes ? human(bytes) : '体积待计量') + (st.kind === 'opencode-db' ? '（库文件 VACUUM 后收缩）' : '');
+  $('#slip-app').textContent = groups.length + ' 个应用';
+  $('#slip-store').textContent = groups.map(g => g.appName + '→' + (g.sessions.length) + '份').join(' · ');
+  $('#slip-sum').textContent = all.length + ' 份 · ' + (bytes ? human(bytes) : '体积待计量') + (groups.some(g => (S.apps.find(a => a.id === g.appId) || { stores: [] }).stores[g.store] && (S.apps.find(a => a.id === g.appId).stores[g.store].kind === 'opencode-db')) ? '（含 SQLite 库，VACUUM 后收缩）' : '');
   const ul = $('#slip-list'); ul.innerHTML = '';
-  picked.slice(0, 10).forEach(s => {
-    const li = document.createElement('li');
-    li.textContent = (dstr(s.lastMs) + '  ' + s.label);
-    ul.appendChild(li);
-  });
-  $('#slip-more').textContent = picked.length > 10 ? '… 以及另外 ' + (picked.length - 10) + ' 份' : '';
+  let shown = 0;
+  for (const g of groups) {
+    for (const s of g.sessions.slice(0, 6)) {
+      if (shown++ >= 14) break;
+      const li = document.createElement('li');
+      li.textContent = '[' + g.appName + '] ' + dstr(s.lastMs) + '  ' + s.label;
+      ul.appendChild(li);
+    }
+    if (g.sessions.length > 6) { const li = document.createElement('li'); li.textContent = '[' + g.appName + '] … 以及另外 ' + (g.sessions.length - 6) + ' 份'; ul.appendChild(li); shown++; }
+  }
+  $('#slip-more').textContent = all.length > 14 ? '… 共 ' + all.length + ' 份' : '';
   const WARN_BASE = '<b>⚠ 警告</b>：会话数据删除后不可恢复（除勾选备份）。云端同步型软件（豆包/Trae 等）本地清除不代表云端记录消失；正在运行的应用会被拒绝写入。';
-  const sharedN = picked.filter(s => s.sharedTarget).length;
-  const sharedNote = sharedN ? '<br><b style="color:#b3412f">⚠ 存储粒度提示</b>：该存储的会话集中存放于同一文件，删除其中任一条 = 整个历史文件被删除（涉及 ' + sharedN + ' 条选中会话）。' : '';
-  const hotN = picked.filter(s => Date.now() - s.lastMs < 5 * 60000).length;
+  const sharedN = all.filter(s => s.sharedTarget).length;
+  const sharedNote = sharedN ? '<br><b style="color:#b3412f">⚠ 存储粒度提示</b>：部分存储的会话集中存放于同一文件，删除其中任一条 = 整个历史文件被删除（涉及 ' + sharedN + ' 条选中会话）。' : '';
+  const hotN = all.filter(s => Date.now() - s.lastMs < 5 * 60000).length;
   document.querySelector('.slip-warn').innerHTML = WARN_BASE + sharedNote + (hotN ? '<br><b style="color:#b3412f">⚡ 批次含 ' + hotN + ' 个 5 分钟内活跃会话</b>——应用可能正在使用它们，删除后当前上下文即丢。' : '');
   $('#slip-type').value = '';
   $('#slip-fire').disabled = true;
   $('#opt-force-wrap').classList.toggle('hide', true);
   $('#slip-run').classList.add('hide');
-  $('#slip-body-wrap') && $('#slip-body-wrap').classList.remove('hide');
   document.querySelectorAll('.slip-body,.slip-foot').forEach(e => e.classList.remove('hide'));
   $('#modal').classList.remove('hide');
   setTimeout(() => $('#slip-type').focus(), 50);
@@ -261,56 +280,56 @@ function toast(msg) {
 }
 
 $('#slip-fire').addEventListener('click', async () => {
-  const ids = [...S.picked];
-  const body = { app: S.app.id, store: S.store, ids: ids, backup: $('#slip-backup').checked, force: $('#slip-force').checked, confirm: 'DELETE' };
+  const groups = (S.slipGroups || buildSlipGroups());
+  const all = groups.flatMap(g => g.sessions);
+  const payload = {
+    groups: groups.map(g => ({ appId: g.appId, store: g.store, ids: g.sessions.map(s => s.id) })),
+    backup: $('#slip-backup').checked,
+    exportFirst: $('#slip-export').checked,
+    force: $('#slip-force').checked,
+    confirm: 'DELETE',
+  };
   document.querySelectorAll('.slip-body,.slip-foot').forEach(e => e.classList.add('hide'));
   $('#slip-run').classList.remove('hide');
-  $('#run-label').textContent = '焚烧中 · ' + ids.length + ' 份';
+  $('#run-label').textContent = '焚烧中 · ' + all.length + ' 份 / ' + groups.length + ' 应用';
   $('#run-fill').style.width = '8%';
   $('#run-log').textContent = '';
-  if (body.force) openForceUI(true);
+  if (payload.force) openForceUI(true);
   dockAdd('delete', '焚毁');
   try {
-    // 焚毁前导出（只读，失败不阻断删除，但会在日志提示）
-    if ($('#slip-export').checked) {
-      $('#run-label').textContent = '先导出会话原文…';
-      try {
-        const ex = await api('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, ids }) });
-        if (ex.body.jobId) { const exj = await pollJob(ex.body.jobId); $('#run-log').textContent += '\n· 已导出 ' + (exj.result.count || 0) + ' 会话 → ' + (exj.result.destDir || ''); }
-      } catch (e) { $('#run-log').textContent += '\n· 导出失败（不阻断焚毁）: ' + e.message; }
-    }
-    $('#run-label').textContent = '焚烧中 · ' + ids.length + ' 份';
-    $('#run-fill').style.width = '20%';
-    const { body: rs, code } = await api('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (code !== 200) throw new Error(rs.error || ('HTTP ' + code));
+    const { body: rs, code } = await api('/api/delete-multi', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (code !== 200) throw new Error(rs.error || rs.message || ('HTTP ' + code));
     const done = await pollJob(rs.jobId, j => {
       dockProg('delete', j.progress);
       const p = j.progress || {};
       let w = 8, label = '焚烧中';
       if (p.phase === 'backup') { w = 25; label = '先入备份区…'; }
-      if (p.phase === 'rows') { label = '清删数据行'; w = 25 + 60 * ((p.done || 0) / (p.total || 1)); }
-      if (p.phase === 'files') { label = '删除文件'; w = 25 + 60 * ((p.done || 0) / (p.total || 1)); }
-      if (p.phase === 'vacuum') { label = '压缩整库（可能需要几分钟）…'; w = 88; }
+      if (p.phase === 'rows') { label = '清删数据行' + (p.app ? '（' + p.app + '）' : ''); w = 25 + 55 * ((p.done || 0) / (p.total || 1)); }
+      if (p.phase === 'files') { label = '删除文件' + (p.app ? '（' + p.app + '）' : ''); w = 25 + 55 * ((p.done || 0) / (p.total || 1)); }
+      if (p.phase === 'vacuum' || p.phase === 'vacuum-into') { label = '压缩整库（into-swap 可能需几分钟）…'; w = 84; }
+      if (p.phase === 'group-done') { label = '组完成：' + (p.app || ''); w = 90; }
       $('#run-fill').style.width = Math.min(w, 92) + '%';
       $('#run-label').textContent = label;
-      if (p.phase) $('#run-log').textContent += '\n· ' + p.phase + ' ' + (p.done || '');
+      if (p.phase) $('#run-log').textContent += '\n· ' + p.app + ' ' + p.phase + ' ' + (p.done || '');
     });
     $('#run-fill').style.width = '100%';
-    dockDone('delete', ids.length + ' 份');
+    dockDone('delete', all.length + ' 份');
     const r = done.result || {};
     const rep = $('#run-report'); rep.classList.remove('hide');
+    const totalFreed = (r.groups || []).reduce((x, g) => x + (g.freed || 0), 0);
     rep.innerHTML = '<span class="ok">已焚毁</span>' +
-      ids.length + ' 份会话 · ' + (r.freed ? '回收 ' + human(r.freed) : '空间待 VACUUM 生效') +
-      (r.backup ? '<br>备份留存：' + esc(r.backup) : '') +
-      (!$('#slip-backup').checked ? '' : '') +
-      (r.vacuumed ? '<br>整库 VACUUM 完成：' + human(r.before) + ' → ' + human(r.after) : '') +
-      (r.vacuumSkip ? '<br><b style="color:#b3412f">' + esc(r.vacuumSkip) + '</b>' : '') +
-      (r.rows ? '<br><span class="sub" style="color:#6b5f42;font-size:11px">行数据：' + esc(JSON.stringify(r.rows)) + '</span>' : '');
+      (r.groups || []).map(g =>
+        '<div style="margin:6px 0">' + esc(g.appName || g.app) + '：' +
+        (g.skipped ? '<b style="color:#b3412f">跳过（' + esc(g.skipped) + '）</b>'
+          : (g.items || 0) + ' 份' + (g.freed ? ' · 回收 ' + human(g.freed) : '') +
+            (g.vacuumed ? ' · VACUUM ✓' : '') + (g.vacuumSkip ? ' · <span style="color:#b3412f">' + esc(g.vacuumSkip) + '</span>' : '') +
+            (g.exportWarn ? ' · 导出警告 ' + esc(g.exportWarn) : '')) +
+        '</div>').join('') +
+      (totalFreed ? '<div>合计回收 <b>' + human(totalFreed) + '</b></div>' : '');
     $('#run-label').textContent = '执行完毕';
     btn2vis();
-    // 刷新当前视图数据
-    S.app._deletedIds = ids;
-    loadSessions().then(() => doScan(false));
+    S.pending.clear(); S.picked.clear(); S.slipGroups = null;
+    if (S.app) loadSessions().then(() => doScan(false)); else doScan(false);
   } catch (e) {
     $('#run-label').textContent = '执行失败';
     $('#run-log').textContent += '\nERR ' + e.message;
@@ -364,9 +383,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#drawer
 
 // ---- 全文检索 ----
 function escRx(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-async function runSearch() {
-  const q = $('#gsearch').value.trim();
+async function runSearch(keep) {
+  const q = (keep && S.lastSearchQ) || $('#gsearch').value.trim();
   if (!q) return;
+  S.lastSearchQ = q;
   const panel = $('#searchpanel');
   panel.classList.remove('hide');
   $('#sp-q').textContent = '「' + q + '」';
@@ -377,27 +397,77 @@ async function runSearch() {
     if (code !== 200) throw new Error(body.error || body.message || ('HTTP ' + code));
     const done = await pollJob(body.jobId, j => { if (j.progress) $('#sp-meta').textContent = '扫描中 ' + (j.progress.done || 0) + '/' + (j.progress.total || '?') + ' · ' + (j.progress.app || ''); });
     const r = done.result || {};
-    const groups = r.groups || [];
-    $('#sp-meta').textContent = (done.result.ms || 0) + 'ms · ' + groups.reduce((x, g) => x + g.hits.length, 0) + ' 处命中' + (r.truncated ? '（已达扫描上限，结果可能不全）' : '');
-    if (!groups.length) { $('#sp-body').innerHTML = '<div class="sp-note">没有命中的会话正文</div>'; return; }
-    const first = q.split(/\s+/)[0];
-    $('#sp-body').innerHTML = groups.map(g =>
-      '<div class="sp-group"><div class="sp-gname">' + esc(g.appName) + ' · ' + g.kind + '（' + g.hits.length + '）</div>' +
-      g.hits.map(h =>
-        '<div class="sp-hit" data-app="' + esc(g.appId) + '" data-store="' + g.storeIndex + '" data-id="' + esc(h.sessionId) + '">' +
-        '<div class="hlabel"><span class="role">' + h.role + '</span>' + esc(h.label) + '</div>' +
-        '<div class="hsnippet">' + esc(h.snippet).replace(new RegExp(escRx(first), 'i'), m0 => '<mark>' + m0 + '</mark>') + '</div></div>'
-      ).join('') + '</div>').join('');
-    $('#sp-body').querySelectorAll('.sp-hit').forEach(el => el.addEventListener('click', () => {
-      const g = groups.find(x => x.appId === el.dataset.app);
-      const h = g && g.hits.find(x => x.sessionId === el.dataset.id);
-      peekTo(el.dataset.app, Number(el.dataset.store), el.dataset.id, h ? h.label : el.dataset.id);
-    }));
+    S.lastResult = r;
+    $('#sp-meta').textContent = (r.ms || 0) + 'ms · ' + r.groups.reduce((x, g) => x + g.hits.length, 0) + ' 处命中' + (r.truncated ? '（已达扫描上限，结果可能不全）' : '');
+    if (!r.groups.length) { $('#sp-body').innerHTML = '<div class="sp-note">没有命中的会话正文</div>'; updSpFoot(); return; }
+    renderSearchBody(r, q.split(/\s+/)[0]);
+    updSpFoot();
   } catch (e) {
     $('#sp-meta').textContent = '';
     $('#sp-body').innerHTML = '<div class="sp-note">检索失败：' + esc(e.message) + '</div>';
   }
 }
+function renderSearchBody(r, qFirst) {
+    const groups = r.groups || [];
+    $('#sp-body').innerHTML = groups.map((g, gi) => {
+      const uniq = [];
+      const seenS = new Set();
+      for (const h of g.hits) { if (!seenS.has(h.sessionId)) { seenS.add(h.sessionId); uniq.push(h); } }
+      const allKey = 'ALLG-' + gi;
+      return '<div class="sp-group"><div class="sp-gname">' + esc(g.appName) + ' · ' + g.kind + '（' + g.hits.length + ' 处 / ' + uniq.length + ' 会话）' +
+        '<button class="qbtn gsel" data-gi="' + gi + '" style="float:right">☑ 全选会话</button></div>' +
+        g.hits.map(h => {
+          const key = g.appId + '|' + g.storeIndex + '|' + h.sessionId;
+          const isFirst = uniq.find(u => u.sessionId === h.sessionId) === h;
+          const box = isFirst
+            ? '<input type="checkbox" class="punch hsel" data-key="' + esc(key) + '" data-gi="' + gi + '"' + (S.pending.has(key) ? ' checked' : '') + '>'
+            : '<span style="opacity:.3">↳</span>';
+          return '<div class="sp-hit">' + box + '<span class="hlabel" data-app="' + esc(g.appId) + '" data-store="' + g.storeIndex + '" data-id="' + esc(h.sessionId) + '" data-label="' + esc(h.label) + '"><span class="role">' + h.role + '</span>' + esc(h.label) + '</span>' +
+            '<div class="hsnippet">' + esc(h.snippet).replace(new RegExp(escRx(qFirst), 'i'), m0 => '<mark>' + m0 + '</mark>') + '</div></div>';
+        }).join('') + '</div>';
+    }).join('');
+    $('#sp-body').querySelectorAll('.hlabel').forEach(el => el.addEventListener('click', () => {
+      const gi = Number(el.closest('.sp-group').querySelector('.gsel').dataset.gi);
+      const g = groups[gi];
+      const h = g.hits.find(x => x.sessionId === el.dataset.id);
+      peekTo(el.dataset.app, Number(el.dataset.store), el.dataset.id, h ? h.label : el.dataset.id);
+    }));
+    $('#sp-body').querySelectorAll('.hsel').forEach(el => el.addEventListener('change', ev => {
+      const key = el.dataset.key;
+      if (ev.target.checked) {
+        const [appId, store, id] = key.split('|');
+        const g = groups[Number(el.dataset.gi)];
+        const h = g.hits.find(x => x.sessionId === id);
+        const appObj = S.apps.find(a => a.id === appId);
+        S.pending.set(key, { appId, appName: appObj ? appObj.name : appId, store: Number(store), id, label: h ? h.label : id, lastMs: h ? h.lastMs : 0, bytes: h ? h.bytes : 0 });
+      } else S.pending.delete(key);
+      updSpFoot();
+    }));
+    $('#sp-body').querySelectorAll('.gsel').forEach(el => el.addEventListener('click', () => {
+      const g = groups[Number(el.dataset.gi)];
+      for (const h of g.hits) {
+        const key = g.appId + '|' + g.storeIndex + '|' + h.sessionId;
+        if (!S.pending.has(key)) {
+          const appObj = S.apps.find(a => a.id === g.appId);
+          S.pending.set(key, { appId: g.appId, appName: appObj ? appObj.name : g.appId, store: g.storeIndex, id: h.sessionId, label: h.label, lastMs: h.lastMs, bytes: h.bytes });
+        }
+      }
+      renderSearchBody(S.lastResult, (S.lastSearchQ || '').split(/\s+/)[0]);
+    }));
+}
+function updSpFoot() {
+  const foot = $('#sp-foot');
+  if (!S.pending.size) { foot.classList.add('hide'); return; }
+  foot.classList.remove('hide');
+  const apps = new Set();
+  let bytes = 0;
+  for (const v of S.pending.values()) { apps.add(v.appId); bytes += v.bytes || 0; }
+  $('#sp-n').textContent = S.pending.size;
+  $('#sp-gn').textContent = apps.size + ' 个应用 · ';
+  $('#sp-b').textContent = bytes ? human(bytes) : '体积待计量';
+}
+$('#sp-clear').addEventListener('click', () => { S.pending.clear(); if (S.lastResult) renderSearchBody(S.lastResult, (S.lastSearchQ || '').split(/\s+/)[0]); updSpFoot(); });
+$('#sp-burn').addEventListener('click', () => openSlip());
 $('#gsearch').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
 $('#sp-close').addEventListener('click', () => $('#searchpanel').classList.add('hide'));
 
