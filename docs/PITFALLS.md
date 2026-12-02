@@ -42,6 +42,7 @@
 - **B13 DSH 会话 = zstd 压缩 jsonl 目录**：`sessions/<工作区>/<uuid>/session.v4.jsonl.zstd`，Node ≥ 23.8 的 `zlib.zstdDecompressSync` 可直接解（实测 OK）。主会话文件可能只有 session 头一行（正文在云端/父会话）→ 标题合成 `DSH会话 · <cwd末段> · <preset>（子代理）`。
 - **B14 MarsCode 是"一个文件装多会话"**：`chat/<uid>/chat_histories.json` 数组（chatId/turns[].query/timestamp）→ 新增 `json-array` kind。**删除粒度=整文件**（删一条=全历史没了），条目带 `sharedTarget` 标记，焚毁单必须显式警告。
 - **B15 v2 会话索引 entries 是对象形制**：新版 VS Code 系 `chat.ChatSessionStore.index` 的 value 为 `{version:2, entries:{id:{title,lastMessageDate,isEmpty}}}`（v1 是 `sessions` 数组）——`Array.isArray` 之后还要 `Object.values`；`isEmpty:true` 条目跳过。另注意 hasChatEvidence 的 kv 长度阈值别设太高（interactive.sessions 短标题串 ~31 字符，阈值 40 会误杀）。
+- **B18 opencode 家族存在两代 part 形制**：新 schema part 同时有 `session_id`+`message_id`，**老 schema 只有 `message_id`**。级联删除若按"message → part"顺序，老库的 part 兜底子查询（`message_id in (select id from message where session_id...)`）在 message 已删空后落空 → **part 永久孤儿**（占体积且删不掉）。铁律：**靠 message_id 反查的表必须先于 message 删**（cleaner 已按 bySession 分组排序强制此序）。
 
 ## C. 工程实践类
 
@@ -65,6 +66,9 @@
 - **C19 测试里 fetch 解构 `{ body }` 拿到的是流**：`const { body } = await fetch(...)` 中 body 是 ReadableStream 不是 JSON，`body.jobId` undefined → 断言消息 `JSON.stringify(stream)` 打成 `{}` 极具迷惑性（看起来像服务端返回空对象）。**处置**：API 调用统一走带 `.json()` 的 jget/jpost 助手。
 - **C20 长文件 edit 吞块（本项目已第 5 次）**：多轮插入式 edit 的 oldString 尾部跨到下一条目时，会静默吞掉被选中替换的旧行——本轮 buildFixture 的 B/C/D 三段（opencode/vscdb/假阳负例）整块消失，症状是 ReferenceError: dbp is not defined；此前 C12/C16/C19 行都先后被顶掉过（包括写本条时又吞了 C19 一次）。**处置**：追加条目时 oldString 只用"上一条目整行"，newString 必须原样包含它；对同一文件的多轮修订每轮后现读区域行数；测试套件是最终防线——fixture 崩溃当场暴露。
 - **C21 `String.replace` 的 `$1` 陷阱**：把 discover 的 json-array 路径模板写成 `replace(/\/[^/]+\/[^/]+$/, '/*/$1')`，$1 指向第一个捕获组（文件名）而非预期段，产出错误路径。正则替换里的 `$1` 语义要逐对检查捕获组。
+- **C22 防线字段要全链路断言（本轮最重教训）**：delete-multi 的 kind 漂移防护——worker 校验逻辑正确、UI 传了 kind，但 **server 路由组装 spec 时把 kind 丢了** → worker 读 undefined → 校验整体失效且单测全绿（单测直调 worker 绕过了路由）。**处置**：任何"防护字段"必须有 e2e 断言（从入口打到守卫生效点）；本轮的 drift e2e 就是这条断言，它同时揪出了 C23。
+- **C23 缓存失效以"实际发生删除"为准，不以 job 类型为准**：delete-multi done 一律清 scanCache → 但**全组被守卫拒绝**的任务（漂移/进程/selfProtect）没删任何东西也清缓存 → 后续请求 appById 全 404，症状是"守卫生效后功能反而坏"，且排查时被误判成僵尸进程/顺序问题绕了一大圈。**处置**：exit handler 检查 result 里 items/freed>0 才作废。
+- **C24 推理两轮自相矛盾就停手取证**：404 之谜先后怀疑断言顺序、端口僵尸、事件循环竞态，每种理论都只能解释部分证据（GET 200 与 POST NULL 并存）。突破点是**同刻双探针**（背靠背 GET+POST 打同一状态）一次定位"drift 成功、normal 才 404"→ 顺藤摸到 C23。**纪律**：静态推理最多两轮，矛盾即埋探针，让运行时说话；调试用探针取证后当场拆除。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 
