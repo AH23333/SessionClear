@@ -63,7 +63,7 @@ function buildFixture(root) {
   const sessLine = JSON.stringify({ type: 'session', version: 4, id: 'sess-aaaa', createdAt: Date.now() - 10 * DAY, cwd: 'D:/demo/projA', agentPreset: 'standard', origin: 'subagent' });
   const userLine = JSON.stringify({ type: 'message', role: 'user', content: '调通支付回调重试逻辑' });
   fs.writeFileSync(path.join(dshDir, 'session.v4.jsonl.zstd'), require('zlib').zstdCompressSync(Buffer.from(sessLine + '\n' + userLine + '\n')));
-  // D4) marscode 式 json-array
+  // D4) marscode 式 json-array（独立 app，供 delete-multi 整文件删除验证）
   fs.mkdirSync(path.join(H, '.marsfake', 'chat', 'uid1'), { recursive: true });
   fs.writeFileSync(path.join(H, '.marsfake', 'chat', 'uid1', 'chat_histories.json'), JSON.stringify([
     { chatId: 'c1', timestamp: Date.now() - 20 * DAY, turns: [{ query: '生成一个冒泡排序算法' }, { query: '再优化成快排' }] },
@@ -108,7 +108,7 @@ function buildFixture(root) {
   {
     const vdb6 = new DatabaseSync(path.join(ws, 'hash6', 'state.vscdb'));
     vdb6.exec('create table ItemTable(key text primary key, value blob)');
-    vdb6.prepare('insert into ItemTable values(?,?)').run('chat.ChatSessionStore.index', JSON.stringify({ version: 2, entries: { 's1': { sessionId: 's1', title: 'entries对象形制标题', lastMessageDate: Date.now(), isEmpty: false } } }));
+    vdb6.prepare('insert into ItemTable values(?,?)').run('chat.ChatSessionStore.index', JSON.stringify({ version: 2, entries: { s1: { sessionId: 's1', title: 'entries对象形制标题', lastMessageDate: Date.now(), isEmpty: false } } }));
     vdb6.close();
   }
   // D) 假阳负例：非会话名目录里的 jsonl（pnpm-cache 型）不得被当成会话容器
@@ -561,6 +561,28 @@ async function awaitMain() {
       const j = await poll(body.jobId);
       assert.strictEqual(j.state, 'done', JSON.stringify(j.error));
       assert.ok(j.result.groups.length >= 1 && j.result.groups[0].hits.length >= 1, JSON.stringify(j.result).slice(0, 200));
+    });
+    await okAsync('delete-multi e2e：跨应用批量 + 假 token 拒绝', async () => {
+      // 错误 token → 400
+      const bad = await jpost('/api/delete-multi', { groups: [{ appId: 'auto:.fakesess', store: 0, ids: ['aaa'] }], confirm: 'WRONG' });
+      assert.strictEqual(bad.code, 400, 'bad token should 400');
+      // 假 app → 404
+      const fake = await jpost('/api/delete-multi', { groups: [{ appId: 'no-such-app', store: 0, ids: ['x'] }], confirm: 'DELETE' });
+      assert.strictEqual(fake.code, 404, 'fake app should 404');
+      // 正常：删 fakesess 两条 + marsfake 一条（json-array 整文件）
+      const r = await jpost('/api/delete-multi', { groups: [
+        { appId: 'auto:.fakesess', store: 0, ids: ['aaa', 'bbb'] },
+        { appId: 'auto:.marsfake', store: 0, ids: ['c1'] },
+      ], backup: false, confirm: 'DELETE' });
+      assert.strictEqual(r.code, 200, JSON.stringify(r.body));
+      const j = await poll(r.body.jobId);
+      assert.strictEqual(j.state, 'done', JSON.stringify(j.error));
+      assert.ok(!fs.existsSync(path.join(f2.proj, 'aaa.jsonl')), 'aaa gone');
+      assert.ok(fs.existsSync(path.join(f2.proj, 'ccc.jsonl')), 'ccc kept');
+      const marsFile = path.join(f2.H, '.marsfake', 'chat', 'uid1', 'chat_histories.json');
+      assert.ok(!fs.existsSync(marsFile), 'json-array shared file gone (整文件粒度)');
+      const gone = j.result.groups.filter(g => (g.items || 0) > 0).length;
+      assert.ok(gone >= 1, JSON.stringify(j.result.groups));
     });
     await okAsync('缺 confirm token → 400', async () => {
       const body = await overviewReady();
