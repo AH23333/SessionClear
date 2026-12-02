@@ -80,7 +80,9 @@ function searchOpencodeDb(info, query) {
   try {
     const sessMap = {};
     for (const s of info.sessions) sessMap[s.id] = s;
-    const like = '%' + String(query).split(/\s+/)[0].replace(/[%_]/g, '') + '%';
+    const lead = String(query).split(/\s+/)[0].replace(/[%_]/g, '');
+    if (!lead) return { hits: [], err: '查询词无有效检索字符（纯通配/符号）' };
+    const like = '%' + lead + '%';
     const pc = db.prepare('pragma table_info(part)').all().map(c => c.name);
     const col = pc.includes('session_id') ? 'session_id' : null;
     let rows;

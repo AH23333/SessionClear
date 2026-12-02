@@ -120,6 +120,9 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
       if (cols.includes('session_id')) tables.push({ tb, bySession: true });
       else if (cols.includes('message_id')) tables.push({ tb, bySession: false });
     }
+    // 删除次序铁律：靠 message_id 反查的表（老 schema 的 part）必须先于 message 删，
+    // 否则其兜底子查询在 message 已空时落空，留下永久孤儿行
+    tables.sort((a, b) => (a.bySession === b.bySession) ? 0 : (a.bySession ? 1 : -1));
     const hasEv = has('event');
     let evCols = hasEv ? db.prepare('pragma table_info(event)').all().map(c => c.name) : [];
     const evBy = evCols.includes('aggregate_id') ? 'aggregate_id' : evCols.includes('session_id') ? 'session_id' : null;
