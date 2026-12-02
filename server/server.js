@@ -55,7 +55,7 @@ function runJob(spec, tag) {
       scanCache = { ts: Date.now(), apps: job.result.apps };
       try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(path.join(CACHE, 'scan.json'), JSON.stringify(scanCache)); } catch (e) {}
     }
-    if (job.state === 'done' && tag && tag.kind === 'delete') scanCache = null; // 删除后缓存作废
+    if (job.state === 'done' && tag && (tag.kind === 'delete' || tag.kind === 'delete-multi')) scanCache = null; // 删除后缓存作废
   });
   return job;
 }
@@ -204,6 +204,22 @@ const server = http.createServer(async (req, res) => {
         if (body.app) { const one = appById(body.app); if (!one) return json(res, 404, { error: 'app 不存在' }); apps = [one]; }
         // 搜索只读，detached 并行安全
         const job = runJobDetached({ type: 'search', apps, query: String(body.query).trim() }, { kind: 'search' });
+        return json(res, 200, { jobId: job.id });
+      }
+      if (req.method === 'POST' && p === '/api/delete-multi') {
+        const body = await readBody(req);
+        if (body.confirm !== 'DELETE') return json(res, 400, { error: 'confirm token 不符：必须为 DELETE' });
+        if (!Array.isArray(body.groups) || !body.groups.length) return json(res, 400, { error: 'groups 必填' });
+        const apps = [];
+        for (const g of body.groups) {
+          const app = appById(g.appId);
+          if (!app) return json(res, 404, { error: 'app 不存在: ' + g.appId });
+          if (!Array.isArray(g.ids) || !g.ids.length) return json(res, 400, { error: '每组 ids 必填' });
+          apps.push({ app, store: Number(g.store || 0), ids: g.ids });
+        }
+        if (busy) return json(res, 409, { error: 'busy', message: '有任务在跑' });
+        busy = true;
+        const job = runJob({ type: 'delete-multi', groups: apps, backup: !!body.backup, exportFirst: !!body.exportFirst, force: !!body.force }, { kind: 'delete-multi', count: apps.reduce((x, g) => x + g.ids.length, 0) });
         return json(res, 200, { jobId: job.id });
       }
       return json(res, 404, { error: 'unknown api' });

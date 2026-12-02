@@ -104,6 +104,23 @@ function probeDir(dir) {
   if (bestRoot && bestRoot.n <= MAX_JSONL_SCAN) {
     stores.push({ kind: 'file-sessions', path: bestRoot.dir.replace(/\\/g, '/'), probeCount: bestRoot.n, probeBytes: bestRoot.bytes, probeLast: bestRoot.maxM });
   }
+  // B2: json-array 签名（marscode 式 chat/<uid>/chat_histories.json）
+  if (!stores.some(s => s.kind === 'json-array')) {
+    const hits = [];
+    (function findH(d, dep) {
+      if (dep > 3 || hits.length) return;
+      let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
+      for (const e of es) {
+        const fp = path.join(d, e.name);
+        if (e.isDirectory()) findH(fp, dep + 1);
+        else if (e.name === 'chat_histories.json') { hits.push(fp); return; }
+      }
+    })(dir, 0);
+    if (hits.length) {
+      const file = hits[0].replace(/\\/g, '/'); // .../chat/<uid>/chat_histories.json
+      stores.push({ kind: 'json-array', path: file.replace(/\/[^/]+\/(chat_histories\.json)$/, '/*/$1'), idField: 'chatId', titlePath: 'turns.-1.query', timeField: 'timestamp', label: path.basename(dir) });
+    }
+  }
   // B: opencode 类 sqlite
   if (!stores.some(s => s.kind === 'opencode-db')) {
     const dbs = findDbs(dir, 8, 3);

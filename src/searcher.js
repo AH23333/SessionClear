@@ -41,7 +41,7 @@ function addHit(bag, sess, role, text, query) {
   if (bag.hits.length >= MAX_HITS) { bag.full = true; return; }
   const n = bag.bySession[sess.id] = (bag.bySession[sess.id] || 0) + 1;
   if (n > HITS_PER_SESSION) return;
-  bag.hits.push({ sessionId: sess.id, label: sess.label, role, snippet: snippet(text, query), lastMs: sess.lastMs });
+  bag.hits.push({ sessionId: sess.id, label: sess.label, role, snippet: snippet(text, query), lastMs: sess.lastMs, bytes: sess.bytes || 0 });
 }
 
 // ---- file-sessions：jsonl 逐行 ----

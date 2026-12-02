@@ -183,6 +183,33 @@ async function run() {
     const r = searchAll(list, job.query, m => S({ ev: 'progress', ...m }));
     r.ms = Date.now() - t0;
     S({ ev: 'result', data: r });
+  } else if (job.type === 'delete-multi') {
+    // 跨应用批量删除：每组独立守卫（实时进程检查 / selfProtect / 可选先导出）
+    const out = [];
+    let backupDir = null;
+    if (job.backup) { backupDir = path.join(HERE, 'backups', new Date().toISOString().slice(0, 10)); fs.mkdirSync(backupDir, { recursive: true }); }
+    for (const g of job.groups) {
+      const app = g.app;
+      const stObj = app.stores[g.store] || {};
+      const storeDef = stObj.def || stObj;
+      const live = (app.exe || []).length && util.procRunning(app.exe, 0);
+      if (live && !job.force) { out.push({ app: app.id, skipped: '进程运行中：' + app.exe.join(',') }); continue; }
+      if (storeDef.selfProtect && !job.force) { out.push({ app: app.id, skipped: 'selfProtect 存储' }); continue; }
+      let info;
+      try { info = storeInfoOf(app, storeDef); } catch (e) { out.push({ app: app.id, skipped: '扫描失败 ' + e.message.slice(0, 60) }); continue; }
+      const idset = new Set(g.ids);
+      const drop = info.sessions.filter(s => idset.has(s.id));
+      if (!drop.length) { out.push({ app: app.id, items: 0, note: '无匹配会话（可能已删）' }); continue; }
+      if (job.exportFirst) {
+        try { const { exportSessions } = require('./exporter.js'); exportSessions(info, drop, path.join(HERE, 'exports')); } catch (e) { /* 导出失败不阻断，但记录 */ out.push({ app: app.id, exportWarn: e.message.slice(0, 80) }); }
+      }
+      let r;
+      if (info.kind === 'opencode-db') r = cleanOpencodeDb({ dbPath: info.dbPath, vacuum: storeDef.vacuum !== false }, drop, true, backupDir, m => S({ ev: 'progress', app: app.id, ...m }));
+      else r = cleanFiles(app, storeDef, drop, true, backupDir, m => S({ ev: 'progress', app: app.id, ...m }));
+      out.push({ app: app.id, appName: app.name, items: drop.length, freed: r.freed || 0, rows: r.rows || null, vacuumed: !!r.vacuumed, vacuumSkip: r.vacuumSkip || null, vacuumErr: r.vacuumErr || null, swapErr: r.swapErr || null, backup: r.backup || null, skipped: r.skipped && r.skipped.length ? r.skipped.slice(0, 5) : null });
+      S({ ev: 'progress', phase: 'group-done', app: app.id });
+    }
+    S({ ev: 'result', data: { groups: out } });
   } else S({ ev: 'error', message: 'unknown job ' + job.type });
 }
 run().catch(e => S({ ev: 'error', message: String(e && e.message || e).slice(0, 300) }));
