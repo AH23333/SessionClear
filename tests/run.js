@@ -518,6 +518,48 @@ ok('searcher 纯符号查询拒绝全表扫', () => {
   assert.ok(bag.hits.length === 0 && bag.err, JSON.stringify(bag));
 });
 
+console.log('== T16 大库三链路（流式/封顶护栏）==');
+{
+  const bigDb = path.join(F1, 'big.db');
+  {
+    const d = new DatabaseSync(bigDb);
+    d.exec('create table session(id text primary key, time_updated int, title text); create table message(id text primary key, session_id text); create table part(id text primary key, message_id text, session_id text, data text)');
+    d.prepare('insert into session values(?,?,?)').run('LS1', Date.now(), '大库会话');
+    const b64 = 'A'.repeat(2400);
+    const insM = d.prepare('insert into message values(?,?)');
+    const insP = d.prepare('insert into part values(?,?,?,?)');
+    d.exec('BEGIN');
+    for (let m = 0; m < 30; m++) {
+      insM.run('Lm' + m, 'LS1');
+      for (let p = 0; p < 100; p++) insP.run('Lp' + m + '_' + p, 'Lm' + m, 'LS1', JSON.stringify({ type: 'text', role: 'user', text: 'big ' + m + '-' + p, data: b64 }));
+    }
+    d.exec('COMMIT');
+    d.close();
+  }
+  const bigInfo = scanStore({ kind: 'opencode-db', path: bigDb });
+  ok('peek 大库封顶 ≤60 条且不炸', () => {
+    const t0 = Date.now();
+    const r = peekSession(bigInfo, { id: 'LS1', targets: [] });
+    assert.ok(r.items.length > 0 && r.items.length <= 60, 'items=' + r.items.length);
+    assert.ok(Date.now() - t0 < 15000, 'peek 耗时 ' + (Date.now() - t0) + 'ms');
+  });
+  ok('shrink 大库分块估算完整（3000 part 全命中）', () => {
+    const est = estimateShrink(bigInfo, [{ id: 'LS1' }]);
+    assert.strictEqual(est.detail.hits, 3000, 'hits=' + est.detail.hits);
+    assert.ok(est.reclaimBytes > 3000 * 2400 * 0.9, 'bytes=' + est.reclaimBytes);
+  });
+  ok('export 大库流式导出完整（1+30+3000 行）', () => {
+    const dest = path.join(F1, 'exp-big');
+    const r = exportSessions(bigInfo, [{ id: 'LS1', label: '大库' }], dest);
+    const f = fs.readdirSync(r.destDir).find(x => x.endsWith('.export.jsonl'));
+    const lines = fs.readFileSync(path.join(r.destDir, f), 'utf8').split('\n').filter(Boolean);
+    assert.strictEqual(lines.length, 3031, 'lines=' + lines.length);
+    const kinds = { session: 0, message: 0, part: 0 };
+    for (const l of lines) kinds[JSON.parse(l).kind]++;
+    assert.deepStrictEqual(kinds, { session: 1, message: 30, part: 3000 });
+  });
+}
+
 // ================= e2e server phase =================
 console.log('== T8 server e2e ==');
 awaitMain();
