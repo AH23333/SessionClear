@@ -146,6 +146,23 @@ async function run() {
       }
     }
     S({ ev: 'result', data: { results } });
+  } else if (job.type === 'peek') {
+    const app = job.app;
+    const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
+    const info = storeInfoOf(app, storeDef);
+    const sess = info.sessions.find(s => s.id === job.sessionId);
+    if (!sess) { S({ ev: 'result', data: { items: [], err: '会话不存在（可能已被清理）' } }); return; }
+    const { peekSession } = require('./peeker.js');
+    const r = peekSession(info, sess);
+    S({ ev: 'result', data: { items: r.items.slice(0, 80), err: r.err || null, label: sess.label } });
+  } else if (job.type === 'shrink-estimate') {
+    const app = job.app;
+    const storeDef = app.stores[job.storeIndex].def || app.stores[job.storeIndex];
+    const info = storeInfoOf(app, storeDef);
+    const idset = new Set(job.ids);
+    const drop = info.sessions.filter(s => idset.has(s.id));
+    const { estimateShrink } = require('./shrinker.js');
+    S({ ev: 'result', data: estimateShrink(info, drop) });
   } else S({ ev: 'error', message: 'unknown job ' + job.type });
 }
 run().catch(e => S({ ev: 'error', message: String(e && e.message || e).slice(0, 300) }));
