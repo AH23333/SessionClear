@@ -23,10 +23,11 @@
 | server（REST + 任务队列 + worker 子进程 + 缓存隔离） | ✅ | e2e 全链路 |
 | web UI | ✅ | 浏览器实测 |
 | **删除安全专项审计**（rootGuard 危险根黑名单 / scope 逃逸校验 / WAL 备份 fail-closed / 进程实时复查 / 注入面盘点） | ✅ | PITFALLS E1-E5 + 测试 T9 四断言 |
-| 测试基线 | **34/34** | `npm test`（含 4 项护栏断言 + 导出三型 + prune worker） |
+| 测试基线 | **35/35** | `npm test`（4 项护栏断言 + 导出三型 + prune worker + into-swap） |
 | GitHub | ✅ | https://github.com/AH23333/SessionClear main 分支（含脱敏提交） |
 | **v0.3 删除前导出**（exporter 四型 + worker export job + CLI export + `/api/export` + UI「导出所选」按钮与焚毁单默认「先导出」） | ✅ | 真机 WorkBuddy 2 会话导出，首行与源字节一致；sidecar manifest 内联 |
 | **v0.3 备份/导出区老化 prune**（只认 `YYYY-MM-DD` 名目录 + PRUNE token + 默认 dry） | ✅ | 真机 prune dry 正确保留当日 |
+| **v0.3 VACUUM into-swap 异盘换轨**（原盘空间不足→VACUUM INTO 空闲盘临时文件→rename/copy/drop 崩溃安全换轨；`SESSIONCLEAR_VAC_TMP` 可指定） | ✅ | 测试 T12 mock 空间不足验证；T6 原"只删不压"路径仍绿 |
 
 提交历史（`git log --oneline` 现读为准，共 19+）：骨架→CLI→发现器→worker+server→UI→修复批→标题一轮→注册表 35 款→vscdb 过滤/dsh/marscode 二轮。
 
