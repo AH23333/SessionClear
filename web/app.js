@@ -208,14 +208,14 @@ function buildSlipGroups() {
     const byKey = new Map();
     for (const v of S.pending.values()) {
       const k = v.appId + '|' + v.store;
-      if (!byKey.has(k)) byKey.set(k, { appId: v.appId, appName: v.appName, store: v.store, sessions: [] });
+      if (!byKey.has(k)) byKey.set(k, { appId: v.appId, appName: v.appName, store: v.store, kind: v.kind, sessions: [] });
       byKey.get(k).sessions.push(v);
     }
     return [...byKey.values()];
   }
   const picked = S.sessions.filter(s => S.picked.has(s.id));
   if (!picked.length || !S.app) return [];
-  return [{ appId: S.app.id, appName: S.app.name, store: S.store, sessions: picked }];
+  return [{ appId: S.app.id, appName: S.app.name, store: S.store, kind: S.app.stores[S.store] ? S.app.stores[S.store].kind : undefined, sessions: picked }];
 }
 function openSlip() {
   const groups = buildSlipGroups();
@@ -283,7 +283,7 @@ $('#slip-fire').addEventListener('click', async () => {
   const groups = (S.slipGroups || buildSlipGroups());
   const all = groups.flatMap(g => g.sessions);
   const payload = {
-    groups: groups.map(g => ({ appId: g.appId, store: g.store, ids: g.sessions.map(s => s.id) })),
+    groups: groups.map(g => ({ appId: g.appId, store: g.store, kind: g.kind || (S.app && S.app.stores[g.store] ? S.app.stores[g.store].kind : undefined), ids: g.sessions.map(s => s.id) })),
     backup: $('#slip-backup').checked,
     exportFirst: $('#slip-export').checked,
     force: $('#slip-force').checked,
@@ -439,7 +439,7 @@ function renderSearchBody(r, qFirst) {
         const g = groups[Number(el.dataset.gi)];
         const h = g.hits.find(x => x.sessionId === id);
         const appObj = S.apps.find(a => a.id === appId);
-        S.pending.set(key, { appId, appName: appObj ? appObj.name : appId, store: Number(store), id, label: h ? h.label : id, lastMs: h ? h.lastMs : 0, bytes: h ? h.bytes : 0 });
+        S.pending.set(key, { appId, appName: appObj ? appObj.name : appId, store: Number(store), kind: groups[Number(el.dataset.gi)].kind, id, label: h ? h.label : id, lastMs: h ? h.lastMs : 0, bytes: h ? h.bytes : 0 });
       } else S.pending.delete(key);
       updSpFoot();
     }));
@@ -449,7 +449,7 @@ function renderSearchBody(r, qFirst) {
         const key = g.appId + '|' + g.storeIndex + '|' + h.sessionId;
         if (!S.pending.has(key)) {
           const appObj = S.apps.find(a => a.id === g.appId);
-          S.pending.set(key, { appId: g.appId, appName: appObj ? appObj.name : g.appId, store: g.storeIndex, id: h.sessionId, label: h.label, lastMs: h.lastMs, bytes: h.bytes });
+          S.pending.set(key, { appId: g.appId, appName: appObj ? appObj.name : g.appId, store: g.storeIndex, kind: g.kind, id: h.sessionId, label: h.label, lastMs: h.lastMs, bytes: h.bytes });
         }
       }
       renderSearchBody(S.lastResult, (S.lastSearchQ || '').split(/\s+/)[0]);
