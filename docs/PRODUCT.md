@@ -69,6 +69,7 @@ flowchart LR
 | `POST /api/scan[?quick=1]` | 强制重扫（quick=跳过全量发现器） |
 | `GET /api/sessions?app=&store=` | 异步 job → 轮询取明细 |
 | `POST /api/delete` `{app,store,ids[],backup,force,confirm:"DELETE"}` | 确认 token 不符直接 400 |
+| `POST /api/delete-multi` `{groups:[{appId,store,ids[]}],backup,exportFirst,force,confirm:"DELETE"}` | 跨应用批量删除（搜索圈定→处置闭环的后端；每组独立进程守卫） |
 | `POST /api/export` `{app,store,ids[]}` | 只读导出到 exports/，无需 token |
 | `POST /api/peek` `{app,store,id}` | 会话内容时间线预览（只读，detached 不占 busy 闸，可与扫描并行） |
 | `POST /api/search` `{query, app?}` | 跨会话全文检索（只读，detached；多词 AND，命中=会话×角色×片段，上限 250 处/每会话 3 处，带扫描进度回调） |

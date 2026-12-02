@@ -63,6 +63,8 @@
 - **C17 spawn 子进程 argv 传大 JSON 撞 ENAMETOOLONG**：全局搜索把 36 个 app 的元数据（含 def）`JSON.stringify` 塞进 `spawn` 参数，超 Windows 32K 命令行上限——且 spawn 无 error 监听时故障静默、job 假 done。**处置**：spec 一律走 **stdin**（worker `fs.readFileSync(0)`，argv 保留兼容手调）；server 加 `child.on('error')` 显式置错。
 - **C18 SQL 别名连写非法**：`select '' as title ttl` 在缺列分支报 `near "ttl": syntax error`——`expr AS 别名` 只能一个别名。缺列兜底直接写 `'' as ttl`，有列写 `title as ttl`。单测必须覆盖"列不存在"分支才暴露。
 - **C19 测试里 fetch 解构 `{ body }` 拿到的是流**：`const { body } = await fetch(...)` 中 body 是 ReadableStream 不是 JSON，`body.jobId` undefined → 断言消息 `JSON.stringify(stream)` 打成 `{}` 极具迷惑性（看起来像服务端返回空对象）。**处置**：API 调用统一走带 `.json()` 的 jget/jpost 助手。
+- **C20 长文件 edit 吞块（本项目已第 5 次）**：多轮插入式 edit 的 oldString 尾部跨到下一条目时，会静默吞掉被选中替换的旧行——本轮 buildFixture 的 B/C/D 三段（opencode/vscdb/假阳负例）整块消失，症状是 ReferenceError: dbp is not defined；此前 C12/C16/C19 行都先后被顶掉过（包括写本条时又吞了 C19 一次）。**处置**：追加条目时 oldString 只用"上一条目整行"，newString 必须原样包含它；对同一文件的多轮修订每轮后现读区域行数；测试套件是最终防线——fixture 崩溃当场暴露。
+- **C21 `String.replace` 的 `$1` 陷阱**：把 discover 的 json-array 路径模板写成 `replace(/\/[^/]+\/[^/]+$/, '/*/$1')`，$1 指向第一个捕获组（文件名）而非预期段，产出错误路径。正则替换里的 `$1` 语义要逐对检查捕获组。
 
 ## E. 删除操作安全审计（2026-12-01 专项，用户要求"极其谨慎"）
 
