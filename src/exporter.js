@@ -40,37 +40,54 @@ function exportFileSessions(drop, dest) {
 }
 
 // opencode-db：每会话导出 session 头 + message + part 行（按 part id 去重）
+// 流式分块写：巨型会话（数十万 part、数百 MB）不得整表 .all() 进内存
 function exportOpencodeDb(storeInfo, drop, dest) {
   const db = new DatabaseSync(storeInfo.dbPath, { readOnly: true });
   const out = [];
+  const CHUNK = 1000;
   try {
     const has = n => db.prepare("select name from sqlite_master where type='table' and name=?").get(n);
+    const hasPart = has('part');
+    const partCols = hasPart ? db.prepare('pragma table_info(part)').all().map(c => c.name) : [];
     for (const s of drop) {
-      const rows = [];
-      const seenPart = new Set();
-      try { const r = db.prepare('select * from session where id=?').get(s.id); if (r) rows.push({ kind: 'session', row: r }); } catch (e) {}
-      if (has('message')) {
-        let ms = [];
-        try { ms = db.prepare('select * from message where session_id=?').all(s.id); } catch (e) {}
-        for (const m of ms) {
-          rows.push({ kind: 'message', row: m });
-          if (has('part')) {
-            try {
-              const ps = db.prepare('select * from part where message_id=?').all(m.id);
-              for (const p of ps) if (!seenPart.has(p.id)) { seenPart.add(p.id); rows.push({ kind: 'part', row: p }); }
-            } catch (e) {}
+      const dst = path.join(dest, safeName(s.id) + '.export.jsonl');
+      const fd = fs.openSync(dst, 'w');
+      let count = 0;
+      const W = obj => { fs.writeSync(fd, JSON.stringify(obj) + '\n'); count++; };
+      try {
+        try { const r = db.prepare('select * from session where id=?').get(s.id); if (r) W({ kind: 'session', row: r }); } catch (e) {}
+        const seenPart = new Set(); // 只存 id 字符串，内存量级远小于 data
+        if (has('message')) {
+          let off = 0;
+          for (; ;) {
+            const ms = db.prepare('select * from message where session_id=? order by id limit ? offset ?').all(s.id, CHUNK, off);
+            for (const m of ms) {
+              W({ kind: 'message', row: m });
+              if (hasPart && partCols.includes('message_id')) {
+                let po = 0;
+                for (; ;) {
+                  const ps = db.prepare('select * from part where message_id=? order by id limit ? offset ?').all(m.id, CHUNK, po);
+                  for (const p of ps) if (!seenPart.has(p.id)) { seenPart.add(p.id); W({ kind: 'part', row: p }); }
+                  if (ps.length < CHUNK) break;
+                  po += CHUNK;
+                }
+              }
+            }
+            if (ms.length < CHUNK) break;
+            off += CHUNK;
           }
         }
-      }
-      if (has('part')) {
-        try {
-          const ps = db.prepare('select * from part where session_id=?').all(s.id);
-          for (const p of ps) if (!seenPart.has(p.id)) { seenPart.add(p.id); rows.push({ kind: 'part', row: p }); }
-        } catch (e) {}
-      }
-      const dst = path.join(dest, safeName(s.id) + '.export.jsonl');
-      fs.writeFileSync(dst, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
-      out.push({ id: s.id, label: s.label, file: dst, rows: rows.length });
+        if (hasPart && partCols.includes('session_id')) {
+          let po = 0;
+          for (; ;) {
+            const ps = db.prepare('select * from part where session_id=? order by id limit ? offset ?').all(s.id, CHUNK, po);
+            for (const p of ps) if (!seenPart.has(p.id)) { seenPart.add(p.id); W({ kind: 'part', row: p }); }
+            if (ps.length < CHUNK) break;
+            po += CHUNK;
+          }
+        }
+      } finally { fs.closeSync(fd); }
+      out.push({ id: s.id, label: s.label, file: dst, rows: count });
     }
   } finally { try { db.close(); } catch (e) {} }
   return out;

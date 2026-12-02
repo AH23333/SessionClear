@@ -43,13 +43,25 @@ function estimateOpencodeDb(dbPath, drop) {
   try {
     const pc = db.prepare('pragma table_info(part)').all().map(c => c.name);
     const bySess = pc.includes('session_id');
+    // 流式分块：巨型会话（数百 MB part）不得一次性 .all() 进内存
+    const CHUNK = 2000, CAP = 100000;
     for (const s of drop) {
-      let ps = [];
-      try { ps = bySess ? db.prepare('select data from part where session_id=?').all(s.id) : db.prepare('select p.data from part p join message m on p.message_id=m.id where m.session_id=?').all(s.id); } catch (e) { continue; }
-      for (const p of ps) {
-        const r = scanTextForBase64(String(p.data || ''));
-        if (r.hits) rows++;
-        bytes += r.bytes; hits += r.hits;
+      let offset = 0, guard = 0;
+      for (; ;) {
+        if (guard++ > CAP / CHUNK) { rows = CAP; break; }
+        let ps = [];
+        try {
+          ps = bySess
+            ? db.prepare('select data from part where session_id=? order by id limit ? offset ?').all(s.id, CHUNK, offset)
+            : db.prepare('select p.data as data from part p join message m on p.message_id=m.id where m.session_id=? order by p.id limit ? offset ?').all(s.id, CHUNK, offset);
+        } catch (e) { break; }
+        for (const p of ps) {
+          const r = scanTextForBase64(String(p.data || ''));
+          if (r.hits) rows++;
+          bytes += r.bytes; hits += r.hits;
+        }
+        if (ps.length < CHUNK) break;
+        offset += CHUNK;
       }
     }
   } finally { try { db.close(); } catch (e) {} }
