@@ -120,6 +120,24 @@ const server = http.createServer(async (req, res) => {
         const job = runJob({ type: 'delete', app, storeIndex: Number(body.store || 0), ids: body.ids, backup: !!body.backup, force: !!body.force }, { kind: 'delete', app: app.id, count: body.ids.length });
         return json(res, 200, { jobId: job.id });
       }
+      if (req.method === 'POST' && p === '/api/export') {
+        const body = await readBody(req);
+        const app = appById(body.app);
+        if (!app) return json(res, 404, { error: 'app 不存在或先 scan' });
+        if (busy) return json(res, 409, { error: 'busy' });
+        if (!Array.isArray(body.ids) || !body.ids.length) return json(res, 400, { error: 'ids 必填' });
+        busy = true;
+        const job = runJob({ type: 'export', app, storeIndex: Number(body.store || 0), ids: body.ids }, { kind: 'export', app: app.id, count: body.ids.length });
+        return json(res, 200, { jobId: job.id });
+      }
+      if (req.method === 'POST' && p === '/api/prune') {
+        const body = await readBody(req);
+        if (body.confirm !== 'PRUNE') return json(res, 400, { error: 'confirm 必须为 PRUNE' });
+        if (busy) return json(res, 409, { error: 'busy' });
+        busy = true;
+        const job = runJob({ type: 'prune', days: Number(body.days || 7), apply: !!body.apply }, { kind: 'prune' });
+        return json(res, 200, { jobId: job.id });
+      }
       return json(res, 404, { error: 'unknown api' });
     }
     return serveStatic(res, p);

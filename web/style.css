@@ -129,6 +129,10 @@ input[type=checkbox].punch:disabled{opacity:.3;cursor:not-allowed}
 .pickinfo{font-size:13px;color:var(--tx2)}
 .pickinfo b{font-family:var(--serif);color:var(--flare2);font-size:17px;margin:0 3px}
 .btn.burn{margin-left:auto;background:linear-gradient(140deg,#c2410c,#ff5a1f);border:none;color:#fff;font-weight:700;letter-spacing:.2em;padding:11px 26px;border-radius:9px;box-shadow:0 4px 18px #ff5a1f33;font-size:14px}
+.btn.export{margin-left:auto;border-color:#c9a24b66;color:var(--gold);letter-spacing:.1em}
+.btn.export:hover{border-color:var(--gold);color:var(--flare2,#ffcf7d)}
+.toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(20px);background:#171b20f2;border:1px solid var(--gold);color:var(--tx);padding:12px 22px;border-radius:10px;font-size:13px;opacity:0;transition:.35s;z-index:95;max-width:70vw;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .btn.burn:hover{transform:translateY(-2px);box-shadow:0 8px 26px #ff5a1f55}
 .btn.burn:active{transform:translateY(0)}
 

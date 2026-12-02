@@ -85,6 +85,7 @@
       </div>
       <div class="actionbar hide" id="actionbar">
         <div class="pickinfo">已选定 <b id="pk-n">0</b> 份卷宗 · 预计释放 <b id="pk-b">0 MB</b></div>
+        <button class="btn export" id="btn-export">📤 导出所选</button>
         <button class="btn burn" id="btn-burn">🔥 开具焚毁单</button>
       </div>
     </div>
@@ -114,6 +115,7 @@
       <ul class="slip-list" id="slip-list"></ul>
       <div class="slip-more" id="slip-more"></div>
       <label class="slip-opt"><input type="checkbox" id="slip-backup" checked> 移入备份区后再删（backups/ 目录，可反悔）</label>
+      <label class="slip-opt"><input type="checkbox" id="slip-export" checked> 焚毁前先导出会话原文（exports/ 目录，可读档案）</label>
       <label class="slip-opt danger hide" id="opt-force-wrap"><input type="checkbox" id="slip-force"> 我知道后果：对 <b>锁定存储</b> 强制执行（--force）</label>
       <div class="slip-warn">
         <b>⚠ 警告</b>：会话数据删除后不可恢复（除勾选备份）。云端同步型软件（豆包/Trae 等）本地清除不代表云端记录消失；正在运行的应用会被拒绝写入。

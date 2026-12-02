@@ -239,6 +239,25 @@ $('#slip-cancel').addEventListener('click', () => $('#modal').classList.add('hid
 $('#modal-veil').addEventListener('click', () => $('#modal').classList.add('hide'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').classList.add('hide'); });
 
+$('#btn-export').addEventListener('click', async () => {
+  const ids = [...S.picked];
+  if (!ids.length) return;
+  dockAdd('export', '导出');
+  try {
+    const { body, code } = await api('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, ids }) });
+    if (code !== 200) throw new Error(body.error || ('HTTP ' + code));
+    const done = await pollJob(body.jobId);
+    dockDone('export', done.result.count + ' 会话 → ' + done.result.destDir);
+    toast('已导出 ' + done.result.count + ' 会话到 ' + done.result.destDir);
+  } catch (e) { dockFail('export', e.message); }
+});
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 5000);
+}
+
 $('#slip-fire').addEventListener('click', async () => {
   const ids = [...S.picked];
   const body = { app: S.app.id, store: S.store, ids: ids, backup: $('#slip-backup').checked, force: $('#slip-force').checked, confirm: 'DELETE' };
@@ -250,6 +269,16 @@ $('#slip-fire').addEventListener('click', async () => {
   if (body.force) openForceUI(true);
   dockAdd('delete', '焚毁');
   try {
+    // 焚毁前导出（只读，失败不阻断删除，但会在日志提示）
+    if ($('#slip-export').checked) {
+      $('#run-label').textContent = '先导出会话原文…';
+      try {
+        const ex = await api('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, ids }) });
+        if (ex.body.jobId) { const exj = await pollJob(ex.body.jobId); $('#run-log').textContent += '\n· 已导出 ' + (exj.result.count || 0) + ' 会话 → ' + (exj.result.destDir || ''); }
+      } catch (e) { $('#run-log').textContent += '\n· 导出失败（不阻断焚毁）: ' + e.message; }
+    }
+    $('#run-label').textContent = '焚烧中 · ' + ids.length + ' 份';
+    $('#run-fill').style.width = '20%';
     const { body: rs, code } = await api('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (code !== 200) throw new Error(rs.error || ('HTTP ' + code));
     const done = await pollJob(rs.jobId, j => {
