@@ -256,7 +256,7 @@ ok('peek file-sessions（summary+user 行）', () => {
 });
 ok('peek 多段 system-reminder 连续剥离', () => {
   const f2x = path.join(F1, 'multi-reminder.jsonl');
-  fs.writeFileSync(f2x, JSON.stringify({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<system-reminder data-role="user-context">\n<user_info>OS: win32</user_info>\n</system-reminder>\n<system-reminder data-role="additional-data">\n<current_time>Mon</current_time>\n</system-reminder>\n真实指令内容在这里' }] }) + '\n');
+  fs.writeFileSync(f2x, JSON.stringify({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<system-reminder data-role="user-context">\n<user_info>OS: win32</user_info>\n</system-reminder>\n<system-reminder data-role="additional-data">\n<current_time>Mon</current_time>\n</system-reminder>\n<user_query>\n真实指令内容在这里\n</user_query>' }] }) + '\n');
   const r = peekSession({ kind: 'file-sessions' }, { id: 'x', targets: [f2x] });
   assert.strictEqual(r.items[0].text, '真实指令内容在这里', JSON.stringify(r.items[0]));
 });
@@ -284,6 +284,13 @@ ok('shrink 估算：base64 命中计数', () => {
   const r = scanTextForBase64(t);
   assert.strictEqual(r.hits, 2);
   assert.ok(r.bytes > 8000 && r.bytes < 9000, 'bytes=' + r.bytes);
+  // data URI 形态（文本内嵌截图）
+  const t2 = 'result: data:image/png;base64,' + 'C'.repeat(2500) + ' tail';
+  const r2 = scanTextForBase64(t2);
+  assert.strictEqual(r2.hits, 1, JSON.stringify(r2));
+  // 小图标（344B）不计入
+  const t3 = 'data:image/svg+xml;base64,' + 'D'.repeat(344);
+  assert.strictEqual(scanTextForBase64(t3).hits, 0);
   const file = path.join(f1.proj, 'eee.jsonl');
   const est = estimateShrink({ kind: 'file-sessions' }, [{ id: 'eee', targets: [file] }]);
   assert.strictEqual(est.reclaimBytes, 0, '无 base64 应为 0');

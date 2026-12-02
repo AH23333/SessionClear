@@ -5,12 +5,15 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 
 const B64_RX = /"(?:data|base64|imageData|content_base64)"\s*:\s*"[A-Za-z0-9+/=]{2000,}"/g;
+const DATA_URI_RX = /data:[a-z0-9/+.-]*;base64,[A-Za-z0-9+/=]{2000,}/gi; // 文本内嵌 data URI（截图类载荷）
 
 function scanTextForBase64(text) {
   let bytes = 0, hits = 0;
-  const rx = new RegExp(B64_RX.source, 'g');
   let m;
+  const rx = new RegExp(B64_RX.source, 'g');
   while ((m = rx.exec(text)) !== null) { bytes += m[0].length; hits++; }
+  const rx2 = new RegExp(DATA_URI_RX.source, 'gi');
+  while ((m = rx2.exec(text)) !== null) { bytes += m[0].length; hits++; }
   return { bytes, hits };
 }
 
