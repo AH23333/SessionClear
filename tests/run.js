@@ -211,6 +211,39 @@ ok('连接会话库', () => {
   assert.ok(so.bytes >= 10000, 'part bytes ' + so.bytes);
 });
 
+console.log('== T10 导出器 ==');
+const { exportSessions } = require(path.join(HERE, 'src', 'exporter.js'));
+ok('file-sessions 导出：主文件复制 + sidecar manifest', () => {
+  const dest = path.join(F1, 'exp1');
+  const drop = info1.sessions.filter(s => ['aaa', 'ccc'].includes(s.id));
+  const r = exportSessions(scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true }), drop, dest);
+  assert.ok(r.files.length >= 2);
+  const dir = r.destDir;
+  const aaa = fs.readdirSync(dir).find(f => f.startsWith('aaa') && f.endsWith('.jsonl'));
+  assert.ok(aaa, 'aaa jsonl 副本');
+  const man = fs.readdirSync(dir).find(f => f.endsWith('.sidecar.json'));
+  assert.ok(man, 'sidecar manifest');
+  const j = JSON.parse(fs.readFileSync(path.join(dir, man), 'utf8'));
+  assert.ok(j.sidecar.some(x => x.content && x.content.includes('xxxx')), 'manifest 内联了子文件内容');
+});
+ok('opencode-db 导出：session+message+part 行', () => {
+  const dest = path.join(F1, 'exp2');
+  const r = exportSessions(info3, [{ id: 'S_old', label: '过期任务' }], dest);
+  const f = fs.readdirSync(r.destDir).find(x => x.endsWith('.export.jsonl'));
+  const lines = fs.readFileSync(path.join(r.destDir, f), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+  assert.ok(lines.some(l => l.kind === 'session' && l.row.id === 'S_old'));
+  assert.ok(lines.filter(l => l.kind === 'message').length === 2);
+  assert.ok(lines.filter(l => l.kind === 'part').length === 2, 'parts=' + lines.filter(l => l.kind === 'part').length);
+});
+ok('json-array 导出：仅选中条目', () => {
+  const dest = path.join(F1, 'exp3');
+  const info = scanStore({ kind: 'json-array', path: path.join(f1.H, '.marsfake', 'chat', '*', 'chat_histories.json'), idField: 'chatId', titlePath: 'turns.-1.query', timeField: 'timestamp' });
+  const r = exportSessions(info, info.sessions.filter(s => s.id === 'c1'), dest);
+  const sel = JSON.parse(fs.readFileSync(r.files[0].file, 'utf8'));
+  assert.strictEqual(sel.length, 1);
+  assert.strictEqual(sel[0].chatId, 'c1');
+});
+
 console.log('== T4 文件删除（含备份）==');
 const bk = path.join(F1, 'backup');
 ok('删目标文件与 sidecar，保新，留备份', () => {
@@ -329,6 +362,27 @@ ok('WAL 过大 + 要求备份 → fail-closed 拒绝执行', () => {
   assert.strictEqual(chk.prepare('select count(*) c from session').get().c, 1, '拒绝后数据应完好');
   chk.close();
 });
+
+console.log('== T11 prune（真实 worker 子进程）==');
+{
+  const bk = path.join(HERE, 'backups');
+  const oldDir = path.join(bk, '2000-01-01');
+  const secret = path.join(bk, 'not-a-date');
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.writeFileSync(path.join(oldDir, 'x'), 'old');
+  fs.mkdirSync(secret, { recursive: true });
+  fs.writeFileSync(path.join(secret, 'keep'), 'keep me');
+  ok('prune 只删过期日期目录，非日期名永不动', () => {
+    const { spawnSync } = require('child_process');
+    const res = spawnSync(process.execPath, [path.join(HERE, 'src', 'job-worker.js'), JSON.stringify({ type: 'prune', days: 7, apply: true })], { encoding: 'utf8', windowsHide: true });
+    const lines = (res.stdout || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
+    const done = lines.find(l => l.ev === 'result');
+    assert.ok(done, 'worker 应返回结果: ' + (res.stdout || '').slice(0, 200) + (res.stderr || '').slice(0, 200));
+    assert.ok(!fs.existsSync(oldDir), '过期目录应删除');
+    assert.ok(fs.existsSync(path.join(secret, 'keep')), '非日期名目录绝不删除');
+    fs.rmSync(secret, { recursive: true, force: true });
+  });
+}
 
 // ================= e2e server phase =================
 console.log('== T8 server e2e ==');
