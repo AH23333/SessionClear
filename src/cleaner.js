@@ -104,6 +104,7 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
     }
   }
   const db = new DatabaseSync(p);
+  let pendingSwap = null;
   try {
     db.exec('PRAGMA busy_timeout = 15000;');
     const has = name => db.prepare("select name from sqlite_master where type='table' and name=?").get(name);
@@ -171,11 +172,49 @@ function cleanOpencodeDb(storeInfo, drop, apply, backupDir, cb) {
       const drive = path.parse(p).root;
       const free = diskFreeMB(drive);
       const need = res.before / 1048576 * 1.08 + 300;
-      if (free !== -1 && free < need) { res.vacuumSkip = '磁盘空间不足：需约 ' + Math.round(need) + 'MB，剩 ' + Math.round(free) + 'MB。删除已生效，压实暂缓'; }
-      else { cb && cb({ phase: 'vacuum' }); try { db.exec('VACUUM'); res.vacuumed = true; } catch (e) { res.vacuumErr = e.message.slice(0, 120); } }
+      if (free === -1 || free >= need) {
+        cb && cb({ phase: 'vacuum' });
+        try { db.exec('VACUUM'); res.vacuumed = true; } catch (e) { res.vacuumErr = e.message.slice(0, 120); }
+      } else {
+        // 空间不足 fallback：VACUUM INTO 异盘临时文件，连接关闭后安全换轨
+        let tmpDir = process.env.SESSIONCLEAR_VAC_TMP || '';
+        if (!tmpDir) {
+          let best = null, bestFree = need;
+          for (const dv of ['C:\\', 'D:\\', 'E:\\', 'F:\\']) {
+            if (dv.toLowerCase() === drive.toLowerCase()) continue;
+            const f2 = diskFreeMB(dv);
+            if (f2 > bestFree) { bestFree = f2; best = dv; }
+          }
+          tmpDir = best || '';
+        }
+        if (!tmpDir) { res.vacuumSkip = '磁盘空间不足：原盘需约 ' + Math.round(need) + 'MB，无可用异盘。删除已生效，压实暂缓'; }
+        else {
+          try {
+            const tmp = path.join(tmpDir, 'sc-vac-' + Date.now() + '.db');
+            cb && cb({ phase: 'vacuum-into', tmp });
+            db.exec("VACUUM INTO '" + tmp.replace(/'/g, "''") + "'");
+            pendingSwap = { tmp, p };
+            res.vacuumVia = 'into-swap(' + tmpDir + ')';
+          } catch (e) { res.vacuumErr = e.message.slice(0, 120); }
+        }
+      }
     }
   } finally {
     try { db.close(); } catch (e) {}
+  }
+  if (pendingSwap) {
+    // 换轨窗口安全：rename 原文件(.old 同盘瞬时) → copy 新文件 → 清临时与旧件；任一时点崩盘都留有完整库
+    try {
+      fs.renameSync(pendingSwap.p, pendingSwap.p + '.old');
+      fs.copyFileSync(pendingSwap.tmp, pendingSwap.p);
+      for (const aux of ['-wal', '-shm']) { try { if (fs.existsSync(pendingSwap.p + aux)) fs.rmSync(pendingSwap.p + aux); } catch (e) {} }
+      fs.rmSync(pendingSwap.tmp, { force: true });
+      fs.rmSync(pendingSwap.p + '.old', { force: true });
+      res.vacuumed = true;
+    } catch (e) {
+      res.swapErr = e.message.slice(0, 120);
+      try { if (fs.existsSync(pendingSwap.p + '.old') && !fs.existsSync(pendingSwap.p)) fs.renameSync(pendingSwap.p + '.old', pendingSwap.p); } catch (e2) {}
+    }
   }
   res.after = fs.statSync(p).size;
   res.freed = Math.max(0, res.before - res.after);

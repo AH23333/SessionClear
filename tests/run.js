@@ -384,6 +384,27 @@ console.log('== T11 prune（真实 worker 子进程）==');
   });
 }
 
+console.log('== T12 VACUUM INTO 换轨（空间不足 fallback）==');
+{
+  const db5 = path.join(F1, 'swap.db');
+  mkOpencodeDb(db5);
+  const realFree2 = util.diskFreeMB;
+  util.diskFreeMB = d => (/^c:/i.test(d) ? 1 : 999999); // C 盘假装只剩 1MB
+  process.env.SESSIONCLEAR_VAC_TMP = path.join(F1, 'vactmp');
+  fs.mkdirSync(process.env.SESSIONCLEAR_VAC_TMP, { recursive: true });
+  ok('into-swap 压实且数据完好', () => {
+    const r = cleanOpencodeDb({ dbPath: db5, vacuum: true }, [{ id: 'S_old' }], true, null);
+    util.diskFreeMB = realFree2;
+    assert.ok(r.vacuumed, JSON.stringify(r));
+    assert.strictEqual(r.vacuumVia, 'into-swap(' + path.join(F1, 'vactmp') + ')');
+    assert.ok(!fs.existsSync(db5 + '.old'), '.old 应已清理');
+    const chk = new DatabaseSync(db5, { readOnly: true });
+    assert.strictEqual(chk.prepare('select count(*) c from session').get().c, 1);
+    chk.close();
+  });
+  delete process.env.SESSIONCLEAR_VAC_TMP;
+}
+
 // ================= e2e server phase =================
 console.log('== T8 server e2e ==');
 awaitMain();
