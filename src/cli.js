@@ -187,6 +187,29 @@ function cmdPrune(opt) {
   if (!opt.yes && n) console.log('\n预览 ' + n + ' 个过期目录，确认后追加 --yes');
 }
 
+// ============ search ============
+function cmdSearch(apps, opt) {
+  const q = String(opt.query || '').trim();
+  if (!q) { console.log('用法: search --query "关键词" [--app X]'); process.exit(1); }
+  const { searchStore } = require('./searcher.js');
+  let n = 0;
+  for (const a of apps) {
+    for (let si = 0; si < a.stores.length; si++) {
+      let info;
+      try { info = scanStore(a.stores[si]); } catch (e) { continue; }
+      if (!info.sessions.length) continue;
+      const bag = searchStore(info, q);
+      if (!bag.hits.length) continue;
+      console.log('[' + a.name + '] ' + a.stores[si].kind);
+      for (const h of bag.hits) {
+        n++;
+        console.log('   ' + fmtDate(h.lastMs) + ' [' + h.role + '] ' + String(h.label).slice(0, 40) + ' :: ' + h.snippet.slice(0, 110));
+      }
+    }
+  }
+  console.log('\n命中 ' + n + ' 处（关键词: ' + q + '）' + (n >= 250 ? '（已达上限，可 --app 缩小范围）' : ''));
+}
+
 // ============ main ============
 function main() {
   const argv = process.argv.slice(2);
@@ -203,6 +226,7 @@ function main() {
     limit: Number(arg(argv, 'limit', 0)) || 0,
     ids: arg(argv, 'ids'),
     days: arg(argv, 'days'),
+    query: arg(argv, 'query'),
   };
   const apps = pickApps(opt.app) || [];
   if (!apps.length && cmd !== 'scan' && cmd !== 'prune') { console.log('未知 --app: ' + opt.app + '（用 scan 查看可用 id）'); process.exit(1); }
@@ -213,6 +237,7 @@ function main() {
     case 'clean': cmdClean(pickApps(opt.app) || REG.apps, opt); break;
     case 'export': cmdExport(pickApps(opt.app) || REG.apps, opt); break;
     case 'prune': cmdPrune(opt); break;
+    case 'search': cmdSearch(pickApps(opt.app) || REG.apps, opt); break;
     default:
       console.log('SessionClear — AI agent 会话清理\n命令: scan | list | plan | clean\n常用参数: --app <id> --keep-last <N> --keep-days <N> --before <YYYY-MM-DD> [--backup] [--yes] [--force] [--verbose]\n注册表: apps.json');
   }

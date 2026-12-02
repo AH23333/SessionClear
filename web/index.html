@@ -25,6 +25,9 @@
     <div class="stat"><span class="stat-num" id="st-sessions">–</span><span class="stat-cap">会话总数</span></div>
     <div class="stat hl"><span class="stat-num" id="st-size">–</span><span class="stat-cap">档案占用</span></div>
   </div>
+  <div class="top-search">
+    <input id="gsearch" type="text" placeholder="🔍 全文检索会话正文…（回车）" autocomplete="off">
+  </div>
   <div class="top-act">
     <label class="autoscan" title="服务存活期间周期性自动重扫">
       <input type="checkbox" id="set-autoscan"> ⏱ 定时扫描
@@ -101,6 +104,15 @@
 <div id="dock" class="hide">
   <div class="dock-head">执 行 记 录 <button id="dock-fold" class="dock-x">—</button></div>
   <div id="dock-list"></div>
+</div>
+
+<!-- 全文检索结果面板 -->
+<div id="searchpanel" class="searchpanel hide">
+  <div class="sp-head">
+    <div><span class="sp-kicker">全 文 检 索</span> <b id="sp-q">–</b> <span class="sp-meta" id="sp-meta"></span></div>
+    <button class="drawer-x" id="sp-close">✕</button>
+  </div>
+  <div class="sp-body" id="sp-body"></div>
 </div>
 
 <!-- 会话内容预览抽屉 -->

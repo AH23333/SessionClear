@@ -22,9 +22,12 @@ function spawnWorker(spec, tag) {
   const id = newId();
   const job = { id, ...tag, state: 'running', progress: null, result: null, error: null, log: [] };
   jobs.set(id, job);
-  const child = spawn(process.execPath, [WORKER, JSON.stringify(spec)], {
+  // spec 走 stdin（argv 传大 JSON 会撞 Windows 32K 命令行上限 ENAMETOOLONG）
+  const child = spawn(process.execPath, [WORKER], {
     env: process.env, windowsHide: true, cwd: HERE,
   });
+  child.stdin.end(JSON.stringify(spec));
+  child.on('error', e => { job.state = 'error'; job.error = 'spawn failed: ' + e.message; });
   let buf = '';
   child.stdout.on('data', d => {
     buf += d.toString('utf8');
@@ -192,6 +195,16 @@ const server = http.createServer(async (req, res) => {
         saveSettings(s);
         applyAutoScan();
         return json(res, 200, s);
+      }
+      if (req.method === 'POST' && p === '/api/search') {
+        const body = await readBody(req);
+        if (!scanCache) return json(res, 202, { pending: true, message: '先扫描' });
+        if (!body.query || !String(body.query).trim()) return json(res, 400, { error: 'query 必填' });
+        let apps = scanCache.apps;
+        if (body.app) { const one = appById(body.app); if (!one) return json(res, 404, { error: 'app 不存在' }); apps = [one]; }
+        // 搜索只读，detached 并行安全
+        const job = runJobDetached({ type: 'search', apps, query: String(body.query).trim() }, { kind: 'search' });
+        return json(res, 200, { jobId: job.id });
       }
       return json(res, 404, { error: 'unknown api' });
     }

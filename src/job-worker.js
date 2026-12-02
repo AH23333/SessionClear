@@ -13,7 +13,10 @@ const { scanStore } = require('./scanner');
 const { discover } = require('./discover');
 const { planSessions, cleanFiles, cleanOpencodeDb } = require('./cleaner');
 
-const job = JSON.parse(process.argv[2]);
+// spec 来源：argv[2]（调试用）或 stdin（server 用，避开 Windows 32K 命令行上限）
+let rawSpec = '';
+try { rawSpec = process.argv[2] || fs.readFileSync(0, 'utf8'); } catch (e) { rawSpec = process.argv[2] || ''; }
+const job = JSON.parse(rawSpec);
 const REG = JSON.parse(fs.readFileSync(path.join(HERE, 'apps.json'), 'utf8'));
 let EXTRA = [];
 try { EXTRA = JSON.parse(fs.readFileSync(path.join(HERE, 'apps.auto.json'), 'utf8')); } catch (e) {}
@@ -163,6 +166,23 @@ async function run() {
     const drop = info.sessions.filter(s => idset.has(s.id));
     const { estimateShrink } = require('./shrinker.js');
     S({ ev: 'result', data: estimateShrink(info, drop) });
+  } else if (job.type === 'search') {
+    const list = [];
+    for (const app of job.apps) {
+      for (let si = 0; si < app.stores.length; si++) {
+        const st = app.stores[si];
+        if (!st.sessions) continue;
+        const storeDef = st.def || st;
+        let info;
+        try { info = storeInfoOf(app, storeDef); } catch (e) { continue; }
+        if (info.sessions.length) list.push({ app, storeIndex: si, info });
+      }
+    }
+    const { searchAll } = require('./searcher.js');
+    const t0 = Date.now();
+    const r = searchAll(list, job.query, m => S({ ev: 'progress', ...m }));
+    r.ms = Date.now() - t0;
+    S({ ev: 'result', data: r });
   } else S({ ev: 'error', message: 'unknown job ' + job.type });
 }
 run().catch(e => S({ ev: 'error', message: String(e && e.message || e).slice(0, 300) }));

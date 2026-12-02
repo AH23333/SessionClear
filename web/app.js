@@ -339,13 +339,14 @@ $('#btn-burn').addEventListener('click', openSlip);
 $('#dock-fold').addEventListener('click', () => $('#dock-list').classList.toggle('hide'));
 
 // ---- 预览抽屉 ----
-async function openPeek(s) {
+async function openPeek(s) { await peekTo(S.app.id, S.store, s.id, s.label); }
+async function peekTo(appId, storeIndex, sessionId, label) {
   const dr = $('#drawer');
   dr.classList.add('open');
-  $('#dr-title').textContent = s.label;
+  $('#dr-title').textContent = label || sessionId;
   $('#dr-body').innerHTML = '<div class="dr-note">开卷中…</div>';
   try {
-    const { body, code } = await api('/api/peek', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: S.app.id, store: S.store, id: s.id }) });
+    const { body, code } = await api('/api/peek', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: appId, store: storeIndex, id: sessionId }) });
     if (code !== 200) throw new Error(body.error || ('HTTP ' + code));
     const done = await pollJob(body.jobId);
     const items = (done.result && done.result.items) || [];
@@ -359,7 +360,46 @@ async function openPeek(s) {
   }
 }
 $('#dr-close').addEventListener('click', () => $('#drawer').classList.remove('open'));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#drawer').classList.remove('open'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#drawer').classList.remove('open'); $('#searchpanel').classList.add('hide'); } });
+
+// ---- 全文检索 ----
+function escRx(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+async function runSearch() {
+  const q = $('#gsearch').value.trim();
+  if (!q) return;
+  const panel = $('#searchpanel');
+  panel.classList.remove('hide');
+  $('#sp-q').textContent = '「' + q + '」';
+  $('#sp-meta').textContent = '检索中…';
+  $('#sp-body').innerHTML = '';
+  try {
+    const { body, code } = await api('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q }) });
+    if (code !== 200) throw new Error(body.error || body.message || ('HTTP ' + code));
+    const done = await pollJob(body.jobId, j => { if (j.progress) $('#sp-meta').textContent = '扫描中 ' + (j.progress.done || 0) + '/' + (j.progress.total || '?') + ' · ' + (j.progress.app || ''); });
+    const r = done.result || {};
+    const groups = r.groups || [];
+    $('#sp-meta').textContent = (done.result.ms || 0) + 'ms · ' + groups.reduce((x, g) => x + g.hits.length, 0) + ' 处命中' + (r.truncated ? '（已达扫描上限，结果可能不全）' : '');
+    if (!groups.length) { $('#sp-body').innerHTML = '<div class="sp-note">没有命中的会话正文</div>'; return; }
+    const first = q.split(/\s+/)[0];
+    $('#sp-body').innerHTML = groups.map(g =>
+      '<div class="sp-group"><div class="sp-gname">' + esc(g.appName) + ' · ' + g.kind + '（' + g.hits.length + '）</div>' +
+      g.hits.map(h =>
+        '<div class="sp-hit" data-app="' + esc(g.appId) + '" data-store="' + g.storeIndex + '" data-id="' + esc(h.sessionId) + '">' +
+        '<div class="hlabel"><span class="role">' + h.role + '</span>' + esc(h.label) + '</div>' +
+        '<div class="hsnippet">' + esc(h.snippet).replace(new RegExp(escRx(first), 'i'), m0 => '<mark>' + m0 + '</mark>') + '</div></div>'
+      ).join('') + '</div>').join('');
+    $('#sp-body').querySelectorAll('.sp-hit').forEach(el => el.addEventListener('click', () => {
+      const g = groups.find(x => x.appId === el.dataset.app);
+      const h = g && g.hits.find(x => x.sessionId === el.dataset.id);
+      peekTo(el.dataset.app, Number(el.dataset.store), el.dataset.id, h ? h.label : el.dataset.id);
+    }));
+  } catch (e) {
+    $('#sp-meta').textContent = '';
+    $('#sp-body').innerHTML = '<div class="sp-note">检索失败：' + esc(e.message) + '</div>';
+  }
+}
+$('#gsearch').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
+$('#sp-close').addEventListener('click', () => $('#searchpanel').classList.add('hide'));
 
 // ---- 瘦身估算 ----
 $('#btn-shrink').addEventListener('click', async () => {
