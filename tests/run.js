@@ -298,6 +298,40 @@ ok('shrink 估算：base64 命中计数', () => {
   assert.ok(/v0.4|暂无/.test(est2.note), est2.note);
 });
 
+console.log('== T14 全文检索 ==');
+const { searchStore, makeMatcher } = require(path.join(HERE, 'src', 'searcher.js'));
+ok('searcher 多词 AND 匹配器', () => {
+  const m = makeMatcher('网关 限流');
+  assert.ok(m('重构网关限流逻辑验证'));
+  assert.ok(!m('网关配置'));
+});
+ok('search file-sessions 命中 user 消息', () => {
+  const info = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true });
+  const bag = searchStore(info, '限流');
+  assert.ok(bag.hits.length >= 1, JSON.stringify(bag));
+  assert.strictEqual(bag.hits[0].sessionId, 'eee');
+  assert.ok(bag.hits[0].snippet.includes('限流'), bag.hits[0].snippet);
+});
+ok('search 未命中返回空', () => {
+  const info = scanStore({ kind: 'file-sessions', path: f1.proj, sidecar: true });
+  assert.strictEqual(searchStore(info, '绝无此词xyz').hits.length, 0);
+});
+ok('search opencode-db 命中 part', () => {
+  const info = scanStore({ kind: 'opencode-db', path: path.join(F1, 'peek.db') });
+  const bag = searchStore(info, '预览你好');
+  assert.ok(bag.hits.some(h => h.sessionId === 'P1'), JSON.stringify(bag.hits));
+});
+ok('search json-array 命中 turns', () => {
+  const info = scanStore({ kind: 'json-array', path: path.join(f1.H, '.marsfake', 'chat', '*', 'chat_histories.json'), idField: 'chatId', titlePath: 'turns.-1.query', timeField: 'timestamp' });
+  const bag = searchStore(info, '冒泡排序');
+  assert.ok(bag.hits.some(h => h.sessionId === 'c1'), JSON.stringify(bag.hits));
+});
+ok('search vscdb 命中 chatSessions', () => {
+  const info = scanStore({ kind: 'vscdb', path: f1.ws });
+  const bag = searchStore(info, 'fallback');
+  assert.ok(bag.hits.some(h => h.sessionId === 'hash4'), JSON.stringify(bag.hits));
+});
+
 console.log('== T4 文件删除（含备份）==');
 const bk = path.join(F1, 'backup');
 ok('删目标文件与 sidecar，保新，留备份', () => {
@@ -520,6 +554,13 @@ async function awaitMain() {
       const j = await poll(res.body.jobId);
       assert.strictEqual(j.state, 'done');
       assert.strictEqual(j.result.items.length, 5, JSON.stringify(j.result.items.map(x => x.id)));
+    });
+    await okAsync('search e2e：/api/search 命中 ccc 正文', async () => {
+      const { body } = await jpost('/api/search', { query: 'xxxx', app: 'auto:.fakesess' });
+      assert.ok(body.jobId, JSON.stringify(body));
+      const j = await poll(body.jobId);
+      assert.strictEqual(j.state, 'done', JSON.stringify(j.error));
+      assert.ok(j.result.groups.length >= 1 && j.result.groups[0].hits.length >= 1, JSON.stringify(j.result).slice(0, 200));
     });
     await okAsync('缺 confirm token → 400', async () => {
       const body = await overviewReady();
